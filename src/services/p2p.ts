@@ -48,7 +48,7 @@ export interface P2PCallbacks {
   onSyncReject?: (notice: SyncRejectNotice) => void;
   onSyncWarning?: (message: string, fromPeerId?: string) => void;
   onPeerJoin: (peerId: string) => void;
-  onPeerLeave: (peerId: string) => void;
+  onPeerLeave: (peerId: string, explicitBye?: boolean) => void;
   onStatusChange?: (status: P2PConnectionStatus, peerCount: number) => void;
   onDicePhase?: (label: string | null) => void;
   onSoundboard?: (msg: SoundboardBroadcast) => void;
@@ -75,6 +75,8 @@ interface SyncPacket {
 }
 
 const APP_ID = 'vibepoly-3d-p2p-v1';
+const HEARTBEAT_INTERVAL_MS = 3000;
+const HEARTBEAT_TIMEOUT_MS = 10500;
 
 const P2P_ROOM_CONFIG = {
   appId: APP_ID,
@@ -122,6 +124,10 @@ export class P2PRoomClient {
   private lastRejectToPeer = new Map<string, number>();
   private lastRejectFromPeer = new Map<string, number>();
   private lastSyncRespToPeer = new Map<string, number>();
+  private peerLastSeen = new Map<string, number>();
+  private offlineTriggeredPeers = new Set<string>();
+  private heartbeatTimer: number | null = null;
+  private sendHbFn: ((data: JsonSafe) => Promise<void>) | null = null;
 
   constructor(
     public readonly roomId: string,
@@ -175,6 +181,7 @@ export class P2PRoomClient {
     const rollChannel = room.makeAction<JsonSafe>('vp_roll');
     const syncChannel = room.makeAction<JsonSafe>('vp_sync');
     const soundChannel = room.makeAction<JsonSafe>('vp_sound');
+    const hbChannel = room.makeAction<JsonSafe>('vp_hb');
 
     this.sendActionFn = (data, target) =>
       target ? actionChannel.send(data, { target }) : actionChannel.send(data);
@@ -182,6 +189,33 @@ export class P2PRoomClient {
     this.sendSyncFn = (data, target) =>
       target ? syncChannel.send(data, { target }) : syncChannel.send(data);
     this.sendSoundFn = (data) => soundChannel.send(data);
+    this.sendHbFn = (data) => hbChannel.send(data);
+
+    const markSeen = (peerId: string) => {
+      this.peerLastSeen.set(peerId, Date.now());
+      this.offlineTriggeredPeers.delete(peerId);
+    };
+
+    const onPageHide = () => {
+      this.sendHbFn?.({ playerId: this.currentProfile.id, bye: true }).catch(() => {});
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', onPageHide);
+      this.unsubscribers.push(() => window.removeEventListener('pagehide', onPageHide));
+    }
+
+    this.heartbeatTimer = window.setInterval(() => {
+      const now = Date.now();
+      this.sendHbFn?.({ playerId: this.currentProfile.id, ts: now }).catch(() => {});
+      for (const [peerId, lastSeen] of this.peerLastSeen.entries()) {
+        if (now - lastSeen >= HEARTBEAT_TIMEOUT_MS && !this.offlineTriggeredPeers.has(peerId)) {
+          this.offlineTriggeredPeers.add(peerId);
+          this.peerLastSeen.delete(peerId);
+          this.callbacks.onPeerLeave(peerId, false);
+          this.emitStatus();
+        }
+      }
+    }, HEARTBEAT_INTERVAL_MS);
 
     this.unsubscribers.push(
       room.onError((err) => {
@@ -197,6 +231,7 @@ export class P2PRoomClient {
         this.callbacks.onError?.(err.message);
       }),
       room.onPeerJoin(({ peerId }) => {
+        markSeen(peerId);
         this.callbacks.onPeerJoin(peerId);
         this.emitStatus();
         // Push both our current room snapshot AND our own JOIN_LOBBY directly to the newly opened peer
@@ -216,10 +251,27 @@ export class P2PRoomClient {
         }
       }),
       room.onPeerLeave(({ peerId }) => {
-        this.callbacks.onPeerLeave(peerId);
-        this.emitStatus();
+        if (!this.offlineTriggeredPeers.has(peerId)) {
+          this.offlineTriggeredPeers.add(peerId);
+          this.peerLastSeen.delete(peerId);
+          this.callbacks.onPeerLeave(peerId, false);
+          this.emitStatus();
+        }
+      }),
+      hbChannel.onMessage((data, ctx) => {
+        if (data && typeof data === 'object' && 'bye' in data && (data as { bye?: boolean }).bye === true) {
+          if (!this.offlineTriggeredPeers.has(ctx.peerId)) {
+            this.offlineTriggeredPeers.add(ctx.peerId);
+            this.peerLastSeen.delete(ctx.peerId);
+            this.callbacks.onPeerLeave(ctx.peerId, true);
+            this.emitStatus();
+          }
+          return;
+        }
+        markSeen(ctx.peerId);
       }),
       actionChannel.onMessage((data, ctx) => {
+        markSeen(ctx.peerId);
         this.actionRecvQueue = this.actionRecvQueue.then(async () => {
           if (!data || typeof data !== 'object') return;
           let action: GameAction;
@@ -676,7 +728,16 @@ export class P2PRoomClient {
     }
   }
 
+  sendHeartbeatNow(): void {
+    this.sendHbFn?.({ playerId: this.currentProfile.id, ts: Date.now() }).catch(() => {});
+  }
+
   async leave(): Promise<void> {
+    if (this.heartbeatTimer) {
+      window.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    this.sendHbFn?.({ playerId: this.currentProfile.id, bye: true }).catch(() => {});
     if (this.rollTimeout) window.clearTimeout(this.rollTimeout);
     if (this.rollFallbackTimer) window.clearTimeout(this.rollFallbackTimer);
     if (this.syncTimer) window.clearTimeout(this.syncTimer);

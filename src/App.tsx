@@ -723,6 +723,7 @@ export default function App() {
       const cur = stateRef.current;
       if (!client || cur.mode !== 'p2p' || cur.phase === 'lobby' || cur.phase === 'game_over') return;
       const peerId = client.getPeerId();
+      client.sendHeartbeatNow();
       if (peerId) {
         applyAction({ type: 'RECONNECT_PLAYER', playerId: profileRef.current.id, peerId }, true);
       }
@@ -1075,7 +1076,7 @@ export default function App() {
         onPeerJoin: () => {
           showToast('Connected to a peer in the room.');
         },
-        onPeerLeave: (peerId) => {
+        onPeerLeave: (peerId, explicitBye) => {
           const loser = stateRef.current.players.find((p) => p.peerId === peerId);
           if (loser) {
             if (stateRef.current.phase === 'lobby') {
@@ -1092,6 +1093,7 @@ export default function App() {
                 false
               );
               const loserId = loser.id;
+              const graceMs = explicitBye ? 1500 : 7500;
               window.setTimeout(() => {
                 if (p2pRef.current !== client) return;
                 const afterGrace = stateRef.current;
@@ -1121,7 +1123,7 @@ export default function App() {
                     true
                   );
                 }
-              }, 1500);
+              }, graceMs);
             }
           }
         },
