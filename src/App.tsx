@@ -39,7 +39,12 @@ import {
   decideBotTurnAction,
 } from './game/bot';
 import { gameReducer } from './game/reducer';
-import { generateRoomSlug } from './game/rng';
+import {
+  deriveDiceFromSecrets,
+  generateHexSecret,
+  generateRoomSlug,
+  sha256Hex,
+} from './game/rng';
 import {
   calculateNetWorth,
   createInitialGameState,
@@ -577,15 +582,41 @@ export default function App() {
       if (!curAp || (!curAp.isBot && !isBotProxiedPlayer(cur, curAp)) || curAp.bankrupt) return;
       const next = decideBotTurnAction(cur, Date.now());
       if (next === 'ROLL') {
-        const bytes = new Uint32Array(3);
-        globalThis.crypto.getRandomValues(bytes);
-        const die1 = (bytes[0] % 6) + 1;
-        const die2 = (bytes[1] % 6) + 1;
-        const animSeed = bytes[2] & 0xfffffff;
-        applyAction(
-          { type: 'ROLL_RESULT', playerId: curAp.id, die1, die2, animSeed, now: Date.now() },
-          cur.mode === 'p2p'
-        );
+        if (cur.mode === 'p2p') {
+          void (async () => {
+            const secret = generateHexSecret();
+            const commit = await sha256Hex(secret);
+            const { die1, die2, animSeed } = await deriveDiceFromSecrets([secret]);
+            const fresh = stateRef.current;
+            const freshAp = getActivePlayer(fresh);
+            if (!freshAp || freshAp.id !== curAp.id || fresh.phase !== 'rolling') return;
+            applyAction(
+              {
+                type: 'ROLL_RESULT',
+                playerId: curAp.id,
+                die1,
+                die2,
+                animSeed,
+                now: Date.now(),
+                proof: {
+                  commits: { [curAp.id]: commit },
+                  reveals: { [curAp.id]: secret },
+                },
+              },
+              true
+            );
+          })();
+        } else {
+          const bytes = new Uint32Array(3);
+          globalThis.crypto.getRandomValues(bytes);
+          const die1 = (bytes[0] % 6) + 1;
+          const die2 = (bytes[1] % 6) + 1;
+          const animSeed = bytes[2] & 0xfffffff;
+          applyAction(
+            { type: 'ROLL_RESULT', playerId: curAp.id, die1, die2, animSeed, now: Date.now() },
+            false
+          );
+        }
       } else if (next) {
         applyAction(next, cur.mode === 'p2p');
       }
@@ -625,10 +656,11 @@ export default function App() {
       if (now >= deadline) {
         const cur = stateRef.current;
         const ap = getActivePlayer(cur);
+        const isHost = Boolean(cur.players.find((p) => p.id === profileRef.current.id)?.isHost);
         const canFire =
           cur.mode === 'local' ||
           ap?.id === profileRef.current.id ||
-          cur.players.find((p) => p.id === profileRef.current.id)?.isHost;
+          (isHost && (ap?.isBot || now >= deadline + 1200));
         if (canFire) {
           applyAction({ type: 'TURN_TIMEOUT', now }, true);
         }
