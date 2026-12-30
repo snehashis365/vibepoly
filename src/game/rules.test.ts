@@ -1422,3 +1422,54 @@ test('LEAVE_LOBBY by host removes host bots, promotes next human in join order, 
   assert.equal(afterRejoin.players.find((p) => p.id === 'p-human2')?.isHost, true);
   assert.equal(afterRejoin.players.find((p) => p.id === 'p-host')?.isHost, false);
 });
+
+test('mergeLobbyStates preserves incoming host when base has no host and SET_PEER_STATUS migrates host mid-game', () => {
+  // Simulate joiner receiving host's JOIN_LOBBY before sync (neither marked host in joiner's base)
+  let baseNoHost = gameReducer(createInitialGameState('race-room', 'p2p', RULES_PRESETS.classic), {
+    type: 'JOIN_LOBBY',
+    player: {
+      id: 'p-joiner',
+      peerId: 'peer-j',
+      name: 'Motorola',
+      accentColor: PLAYER_ACCENT_COLORS[1],
+      tokenShape: TOKEN_OPTIONS[1].id,
+      avatarDataUrl: null,
+      isHost: false,
+    },
+  }).state;
+  baseNoHost = gameReducer(baseNoHost, {
+    type: 'JOIN_LOBBY',
+    player: {
+      id: 'p-creator',
+      peerId: 'peer-c',
+      name: 'Mac',
+      accentColor: PLAYER_ACCENT_COLORS[0],
+      tokenShape: 'sports_car',
+      avatarDataUrl: null,
+      isHost: false,
+    },
+  }).state;
+
+  const incomingWithHost = gameReducer(createInitialGameState('race-room', 'p2p', RULES_PRESETS.classic), {
+    type: 'JOIN_LOBBY',
+    player: {
+      id: 'p-creator',
+      peerId: 'peer-c',
+      name: 'Mac',
+      accentColor: PLAYER_ACCENT_COLORS[0],
+      tokenShape: 'sports_car',
+      avatarDataUrl: null,
+      isHost: true,
+    },
+  }).state;
+
+  const merged = mergeLobbyStates(baseNoHost, incomingWithHost);
+  assert.equal(merged.players.find((p) => p.id === 'p-creator')?.isHost, true);
+  assert.equal(merged.players.find((p) => p.id === 'p-joiner')?.isHost, false);
+
+  // Mid-game: if host goes offline via SET_PEER_STATUS, host migrates to next connected human
+  let live = gameReducer(merged, { type: 'START_GAME', playerId: 'p-creator', seed: 10 }).state;
+  live = gameReducer(live, { type: 'SET_PEER_STATUS', playerId: 'p-creator', status: 'reconnecting' }).state;
+  assert.equal(live.players.find((p) => p.id === 'p-creator')?.isHost, false);
+  assert.equal(live.players.find((p) => p.id === 'p-joiner')?.isHost, true);
+});

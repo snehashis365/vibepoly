@@ -153,7 +153,7 @@ export class P2PRoomClient {
         accentColor: selfInRoom?.accentColor || this.currentProfile.accentColor,
         tokenShape: selfInRoom?.tokenShape || this.currentProfile.tokenShape,
         avatarDataUrl: this.currentProfile.avatarDataUrl,
-        isHost: isHostHint,
+        isHost: isHostHint ?? selfInRoom?.isHost ?? false,
         connectionStatus: 'connected',
       },
     };
@@ -204,7 +204,7 @@ export class P2PRoomClient {
         void this.pushSyncResponse(peerId, true);
         const snap = this.callbacks.onGetCurrentState();
         if (snap.phase === 'lobby') {
-          const joinAction = this.buildSelfJoinAction(false);
+          const joinAction = this.buildSelfJoinAction();
           this.sendActionFn?.(joinAction as unknown as JsonSafe, peerId).catch(() => {});
         } else if (this.callbacks.shouldAnnounceReconnect?.() && this.selfPeerId) {
           const reconnectAction: GameAction = {
@@ -287,7 +287,7 @@ export class P2PRoomClient {
 
     // Announce immediately to any peers already present
     if (this.getConnectedPeerCount() > 0) {
-      this.broadcastAction(this.buildSelfJoinAction(false));
+      this.broadcastAction(this.buildSelfJoinAction());
     }
   }
 

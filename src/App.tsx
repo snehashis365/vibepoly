@@ -657,14 +657,18 @@ export default function App() {
         lastRollWarnRef.current = secsLeft;
         soundEngine.playTick();
       }
-      if (now >= deadline) {
-        const cur = stateRef.current;
-        const ap = getActivePlayer(cur);
-        const isHost = Boolean(cur.players.find((p) => p.id === profileRef.current.id)?.isHost);
+      const cur = stateRef.current;
+      const ap = getActivePlayer(cur);
+      const isActiveOffline =
+        ap &&
+        !ap.isBot &&
+        (ap.connectionStatus === 'offline' || ap.connectionStatus === 'reconnecting');
+      const isHostNow = Boolean(cur.players.find((p) => p.id === profileRef.current.id)?.isHost);
+      if (now >= deadline || (isHostNow && isActiveOffline && !cur.activeDisconnectVote)) {
         const canFire =
           cur.mode === 'local' ||
           ap?.id === profileRef.current.id ||
-          (isHost && (ap?.isBot || now >= deadline + 1200));
+          (isHostNow && (ap?.isBot || isActiveOffline || now >= deadline + 1200));
         if (canFire) {
           applyAction({ type: 'TURN_TIMEOUT', now }, true);
         }
@@ -1083,6 +1087,28 @@ export default function App() {
                 },
                 false
               );
+              const afterOffline = stateRef.current;
+              const amHostNow = Boolean(
+                afterOffline.players.find((p) => p.id === profileRef.current.id)?.isHost
+              );
+              if (
+                amHostNow &&
+                afterOffline.phase !== 'game_over' &&
+                !afterOffline.activeDisconnectVote &&
+                !loser.isBot &&
+                !loser.bankrupt
+              ) {
+                applyAction(
+                  {
+                    type: 'PROPOSE_DISCONNECT_POLICY',
+                    hostPlayerId: profileRef.current.id,
+                    targetPlayerId: loser.id,
+                    proposedPolicy: 'bot_proxy',
+                    now: Date.now(),
+                  },
+                  true
+                );
+              }
             }
           }
         },

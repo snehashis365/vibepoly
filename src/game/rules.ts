@@ -1029,7 +1029,7 @@ export function mergeLobbyStates(local: GameState, remote: GameState): GameState
     seenIds.add(p.id);
   }
 
-  // Ensure exactly one host
+  // Ensure exactly one host (preferring any existing host from base, then incoming, before falling back to index 0)
   let hostAssigned = false;
   for (const p of mergedPlayers) {
     if (p.isHost && !hostAssigned) {
@@ -1039,7 +1039,15 @@ export function mergeLobbyStates(local: GameState, remote: GameState): GameState
     }
   }
   if (!hostAssigned && mergedPlayers.length > 0) {
-    mergedPlayers[0].isHost = true;
+    const incomingHostId = incoming.players.find((p) => p.isHost)?.id;
+    const promoted = incomingHostId
+      ? mergedPlayers.find((p) => p.id === incomingHostId)
+      : undefined;
+    if (promoted) {
+      promoted.isHost = true;
+    } else {
+      mergedPlayers[0].isHost = true;
+    }
   }
 
   const unchanged =

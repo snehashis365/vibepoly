@@ -1486,6 +1486,27 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
         if (!state.disconnectPolicies[p.id]) {
           state.disconnectPolicies[p.id] = 'skip';
         }
+        // Migrate host to the next connected human in join order if the current host went offline
+        if (p.isHost) {
+          const nextHost = state.players.find(
+            (pl) =>
+              pl.id !== p.id &&
+              !pl.isBot &&
+              !pl.bankrupt &&
+              pl.connectionStatus !== 'offline' &&
+              pl.connectionStatus !== 'reconnecting'
+          );
+          if (nextHost) {
+            p.isHost = false;
+            nextHost.isHost = true;
+            pushLog(
+              state,
+              `${nextHost.name} took over as host while ${p.name} is offline.`,
+              'warn',
+              nextHost.accentColor
+            );
+          }
+        }
       } else if (action.status === 'connected') {
         delete state.disconnectPolicies[p.id];
         if (state.activeDisconnectVote?.targetPlayerId === p.id) {
