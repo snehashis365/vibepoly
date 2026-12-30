@@ -871,6 +871,7 @@ export default function App() {
 
           const cur = stateRef.current;
           const getActorId = (): string | null => {
+            if (action.type === 'PROPOSE_TRADE') return action.offer.fromPlayerId;
             if ('playerId' in action && typeof action.playerId === 'string') return action.playerId;
             if ('fromPlayerId' in action && typeof action.fromPlayerId === 'string') return action.fromPlayerId;
             if ('voterPlayerId' in action && typeof action.voterPlayerId === 'string') return action.voterPlayerId;
@@ -955,8 +956,16 @@ export default function App() {
             return;
           }
 
-          // 5. Verify post-action nextHash in live match
-          if (cur.phase !== 'lobby' && action.type !== 'RECONNECT_PLAYER' && envelope) {
+          // 5. Verify post-action nextHash in live match (and verify START_GAME matches host hash)
+          if (action.type === 'START_GAME' && envelope?.nextHash) {
+            const localStartHash = await computeStateHash(checkRes.state);
+            if (localStartHash !== envelope.nextHash) {
+              applyAction(action, false);
+              recordMatchStart(stateRef.current);
+              client.requestMajoritySync();
+              return;
+            }
+          } else if (cur.phase !== 'lobby' && action.type !== 'RECONNECT_PLAYER' && envelope) {
             const localNextHash = await computeStateHash(checkRes.state);
             if (localNextHash !== envelope.nextHash) {
               rejectRemote('nextHash mismatch');
@@ -1356,8 +1365,16 @@ export default function App() {
   }, [gameState, actingPlayerId, handleStartLocal, applyAction]);
 
   const handleAuctionExpire = useCallback(() => {
-    if (!stateRef.current.activeAuction) return;
-    applyAction({ type: 'RESOLVE_AUCTION', now: Date.now() }, stateRef.current.mode === 'p2p');
+    const cur = stateRef.current;
+    if (!cur.activeAuction) return;
+    if (cur.mode === 'p2p') {
+      const me = cur.players.find((p) => p.id === profileRef.current.id);
+      const host = cur.players.find((p) => p.isHost);
+      if (!me?.isHost && host && host.connectionStatus === 'connected') {
+        return;
+      }
+    }
+    applyAction({ type: 'RESOLVE_AUCTION', now: Date.now() }, cur.mode === 'p2p');
   }, [applyAction]);
 
   const handleCounterTrade = useCallback((trade: TradeOffer) => {
