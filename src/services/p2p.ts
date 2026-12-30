@@ -1,6 +1,9 @@
 import { joinRoom, type Room } from 'trystero';
 import { deriveDiceFromSecrets, generateHexSecret, sha256Hex } from '../game/rng';
+import { mergeLobbyStates } from '../game/rules';
 import type { GameAction, GameState, JsonSafe, LocalProfile } from './p2pTypes';
+
+export type P2PConnectionStatus = 'idle' | 'connecting' | 'waiting' | 'connected' | 'error';
 
 export interface P2PCallbacks {
   onAction: (action: GameAction, fromPeerId: string) => void;
@@ -8,6 +11,7 @@ export interface P2PCallbacks {
   onGetCurrentState: () => GameState;
   onPeerJoin: (peerId: string) => void;
   onPeerLeave: (peerId: string) => void;
+  onStatusChange?: (status: P2PConnectionStatus, peerCount: number) => void;
   onDicePhase?: (label: string | null) => void;
   onError?: (message: string) => void;
 }
@@ -31,6 +35,7 @@ const APP_ID = 'vibepoly-3d-p2p-v1';
 export class P2PRoomClient {
   private room: Room | null = null;
   private selfPeerId: string | null = null;
+  private currentProfile: LocalProfile;
   private activeRollId: string | null = null;
   private rollCommits = new Map<string, string>();
   private rollReveals = new Map<string, string>();
@@ -40,17 +45,48 @@ export class P2PRoomClient {
   private syncTimer: number | null = null;
   private unsubscribers: Array<() => void> = [];
 
-  private sendActionFn: ((data: JsonSafe) => Promise<void>) | null = null;
+  private sendActionFn: ((data: JsonSafe, target?: string) => Promise<void>) | null = null;
   private sendRollFn: ((data: JsonSafe) => Promise<void>) | null = null;
   private sendSyncFn: ((data: JsonSafe, target?: string) => Promise<void>) | null = null;
 
   constructor(
     public readonly roomId: string,
-    private readonly profile: LocalProfile,
+    profile: LocalProfile,
     private readonly callbacks: P2PCallbacks
-  ) {}
+  ) {
+    this.currentProfile = { ...profile };
+  }
+
+  updateProfile(next: LocalProfile): void {
+    this.currentProfile = { ...next };
+  }
+
+  private emitStatus(forced?: P2PConnectionStatus): void {
+    const count = this.getConnectedPeerCount();
+    const status: P2PConnectionStatus = forced ?? (count > 0 ? 'connected' : 'waiting');
+    this.callbacks.onStatusChange?.(status, count);
+  }
+
+  private buildSelfJoinAction(isHostHint?: boolean): GameAction {
+    const snap = this.callbacks.onGetCurrentState();
+    const selfInRoom = snap.players.find((p) => p.id === this.currentProfile.id);
+    return {
+      type: 'JOIN_LOBBY',
+      player: {
+        id: this.currentProfile.id,
+        peerId: this.selfPeerId,
+        name: selfInRoom?.name || this.currentProfile.name || 'Player',
+        accentColor: selfInRoom?.accentColor || this.currentProfile.accentColor,
+        tokenShape: selfInRoom?.tokenShape || this.currentProfile.tokenShape,
+        avatarDataUrl: this.currentProfile.avatarDataUrl,
+        isHost: isHostHint,
+        connectionStatus: 'connected',
+      },
+    };
+  }
 
   async connect(): Promise<void> {
+    this.emitStatus('connecting');
     const room = joinRoom({ appId: APP_ID }, this.roomId);
     this.room = room;
 
@@ -58,34 +94,48 @@ export class P2PRoomClient {
       const self = await room.getSelf();
       this.selfPeerId = self.peerId;
     } catch {
-      this.selfPeerId = this.profile.id;
+      this.selfPeerId = this.currentProfile.id;
     }
 
     const actionChannel = room.makeAction<JsonSafe>('vp_action');
     const rollChannel = room.makeAction<JsonSafe>('vp_roll');
     const syncChannel = room.makeAction<JsonSafe>('vp_sync');
 
-    this.sendActionFn = (data) => actionChannel.send(data);
+    this.sendActionFn = (data, target) =>
+      target ? actionChannel.send(data, { target }) : actionChannel.send(data);
     this.sendRollFn = (data) => rollChannel.send(data);
     this.sendSyncFn = (data, target) =>
       target ? syncChannel.send(data, { target }) : syncChannel.send(data);
 
     this.unsubscribers.push(
       room.onError((err) => {
+        this.emitStatus('error');
         this.callbacks.onError?.(err.message);
       }),
       room.onPeerJoin(({ peerId }) => {
         this.callbacks.onPeerJoin(peerId);
-        // Reply with current state on join so latecomers / reconnects catch up quickly
+        this.emitStatus();
+        // Push both our current room snapshot AND our own JOIN_LOBBY directly to the newly opened peer
+        // so two peers starting at stateVersion=1 always discover each other immediately.
         const snap = this.callbacks.onGetCurrentState();
         this.sendSyncFn?.({ kind: 'response', state: snap as unknown as JsonSafe }, peerId).catch(() => {});
+        if (snap.phase === 'lobby') {
+          const joinAction = this.buildSelfJoinAction(false);
+          this.sendActionFn?.(joinAction as unknown as JsonSafe, peerId).catch(() => {});
+        }
       }),
       room.onPeerLeave(({ peerId }) => {
         this.callbacks.onPeerLeave(peerId);
+        this.emitStatus();
       }),
       actionChannel.onMessage((data, ctx) => {
         if (data && typeof data === 'object' && 'type' in data) {
-          this.callbacks.onAction(data as unknown as GameAction, ctx.peerId);
+          const action = data as unknown as GameAction;
+          // Ensure peerId is attached cleanly on remote JOIN_LOBBY announcements
+          if (action.type === 'JOIN_LOBBY' && !action.player.isBot && !action.player.peerId) {
+            action.player.peerId = ctx.peerId;
+          }
+          this.callbacks.onAction(action, ctx.peerId);
         }
       }),
       rollChannel.onMessage((data) => {
@@ -98,24 +148,17 @@ export class P2PRoomClient {
           const snap = this.callbacks.onGetCurrentState();
           this.sendSyncFn?.({ kind: 'response', state: snap as unknown as JsonSafe }, ctx.peerId).catch(() => {});
         } else if (pkt.kind === 'response' && pkt.state) {
-          this.collectSyncResponse(pkt.state as unknown as GameState, ctx.peerId);
+          this.handleSyncResponse(pkt.state as unknown as GameState, ctx.peerId);
         }
       })
     );
 
-    // Broadcast our profile join immediately
-    this.broadcastAction({
-      type: 'JOIN_LOBBY',
-      player: {
-        id: this.profile.id,
-        peerId: this.selfPeerId,
-        name: this.profile.name,
-        accentColor: this.profile.accentColor,
-        tokenShape: this.profile.tokenShape,
-        avatarDataUrl: this.profile.avatarDataUrl,
-        connectionStatus: 'connected',
-      },
-    });
+    this.emitStatus();
+
+    // Announce immediately to any peers already present
+    if (this.getConnectedPeerCount() > 0) {
+      this.broadcastAction(this.buildSelfJoinAction(false));
+    }
   }
 
   getPeerId(): string | null {
@@ -130,13 +173,54 @@ export class P2PRoomClient {
     this.sendActionFn?.(action as unknown as JsonSafe).catch(() => {});
   }
 
+  broadcastLobbySnapshot(state: GameState): void {
+    this.sendSyncFn?.({ kind: 'response', state: state as unknown as JsonSafe }).catch(() => {});
+  }
+
   requestMajoritySync(): void {
     this.syncBuffer = [];
     if (this.syncTimer) window.clearTimeout(this.syncTimer);
     this.sendSyncFn?.({ kind: 'request' }).catch(() => {});
     this.syncTimer = window.setTimeout(() => {
       this.applyMajoritySync();
-    }, 1200);
+    }, 1000);
+  }
+
+  private handleSyncResponse(remote: GameState, fromPeerId: string): void {
+    if (!remote || typeof remote.stateVersion !== 'number') return;
+    const local = this.callbacks.onGetCurrentState();
+
+    // During lobby phase, deterministically merge rosters immediately instead of dropping equal versions
+    if (local.phase === 'lobby' && remote.phase === 'lobby') {
+      const merged = mergeLobbyStates(local, remote);
+      const changed =
+        merged.stateVersion !== local.stateVersion ||
+        merged.players.length !== local.players.length ||
+        merged.players.some(
+          (p, i) =>
+            p.id !== local.players[i]?.id ||
+            p.name !== local.players[i]?.name ||
+            p.accentColor !== local.players[i]?.accentColor ||
+            p.tokenShape !== local.players[i]?.tokenShape ||
+            p.isHost !== local.players[i]?.isHost
+        );
+      if (changed) {
+        this.callbacks.onSyncState(merged, fromPeerId);
+        // Share merged state back if we gained players remote didn't know about
+        if (merged.players.length > remote.players.length) {
+          this.broadcastLobbySnapshot(merged);
+        }
+      }
+      return;
+    }
+
+    // If we are still sitting in a local lobby while the remote room is already playing, adopt it!
+    if (local.phase === 'lobby' && remote.phase !== 'lobby') {
+      this.callbacks.onSyncState(remote, fromPeerId);
+      return;
+    }
+
+    this.collectSyncResponse(remote, fromPeerId);
   }
 
   private collectSyncResponse(state: GameState, fromPeerId: string): void {
@@ -183,19 +267,18 @@ export class P2PRoomClient {
     this.resetRollState(rollId);
     this.mySecret = generateHexSecret();
     const hash = await sha256Hex(this.mySecret);
-    this.rollCommits.set(this.profile.id, hash);
+    this.rollCommits.set(this.currentProfile.id, hash);
     this.callbacks.onDicePhase?.('Verifying fair roll...');
 
     const initPkt: RollPacket = {
       kind: 'init',
       rollId,
       rollerPlayerId,
-      senderPlayerId: this.profile.id,
+      senderPlayerId: this.currentProfile.id,
       hash,
     };
     this.sendRollFn?.(initPkt as unknown as JsonSafe).catch(() => {});
 
-    // If solo/only peer or someone drops mid-roll, finalize cleanly after short timeout
     const expectedCount = Math.max(1, this.getConnectedPeerCount() + 1);
     if (expectedCount === 1) {
       await this.finalizeRoll(rollerPlayerId);
@@ -226,13 +309,13 @@ export class P2PRoomClient {
       if (pkt.hash) this.rollCommits.set(pkt.senderPlayerId, pkt.hash);
       this.mySecret = generateHexSecret();
       const myHash = await sha256Hex(this.mySecret);
-      this.rollCommits.set(this.profile.id, myHash);
+      this.rollCommits.set(this.currentProfile.id, myHash);
       this.callbacks.onDicePhase?.('Committing dice seed...');
       this.sendRollFn?.({
         kind: 'commit',
         rollId: pkt.rollId,
         rollerPlayerId: pkt.rollerPlayerId,
-        senderPlayerId: this.profile.id,
+        senderPlayerId: this.currentProfile.id,
         hash: myHash,
       } as unknown as JsonSafe).catch(() => {});
       return;
@@ -269,16 +352,15 @@ export class P2PRoomClient {
       window.clearTimeout(this.rollTimeout);
       this.rollTimeout = null;
     }
-    this.rollReveals.set(this.profile.id, this.mySecret);
+    this.rollReveals.set(this.currentProfile.id, this.mySecret);
     this.sendRollFn?.({
       kind: 'reveal',
       rollId: this.activeRollId,
       rollerPlayerId,
-      senderPlayerId: this.profile.id,
+      senderPlayerId: this.currentProfile.id,
       secret: this.mySecret,
     } as unknown as JsonSafe).catch(() => {});
 
-    // Wait briefly for peers' reveals, then finalize deterministically (handles disconnects)
     this.rollTimeout = window.setTimeout(() => {
       void this.finalizeRoll(rollerPlayerId);
     }, 1600);
@@ -297,8 +379,7 @@ export class P2PRoomClient {
     this.callbacks.onDicePhase?.(null);
 
     const { die1, die2, animSeed } = await deriveDiceFromSecrets(secrets);
-    // Active roller emits canonical ROLL_RESULT so all peers apply identical verified roll
-    if (rollerPlayerId === this.profile.id) {
+    if (rollerPlayerId === this.currentProfile.id) {
       const action: GameAction = {
         type: 'ROLL_RESULT',
         playerId: rollerPlayerId,
@@ -317,6 +398,7 @@ export class P2PRoomClient {
     if (this.syncTimer) window.clearTimeout(this.syncTimer);
     for (const unsub of this.unsubscribers) unsub();
     this.unsubscribers = [];
+    this.emitStatus('idle');
     if (this.room) {
       await this.room.leave().catch(() => {});
       this.room = null;

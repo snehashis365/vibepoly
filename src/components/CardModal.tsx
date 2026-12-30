@@ -1,4 +1,5 @@
 import type { ActiveCardDisplay } from '../game/types';
+import { SpecialTileArt } from './SpecialTileArt';
 
 interface CardModalProps {
   activeCard: ActiveCardDisplay;
@@ -7,7 +8,7 @@ interface CardModalProps {
 
 export function CardModal({ activeCard, onDismiss }: CardModalProps) {
   const isNews = activeCard.card.deck === 'market_news';
-  const accent = isNews ? '#D9772B' : '#3B82F6';
+  const accent = isNews ? '#EA580C' : '#0D9488';
 
   return (
     <div
@@ -16,15 +17,26 @@ export function CardModal({ activeCard, onDismiss }: CardModalProps) {
       aria-modal="true"
       aria-label={activeCard.card.title}
     >
-      <div className="w-full max-w-[360px] rounded-xl bg-[#F4F1EA] text-[#181B22] border-2 shadow-2xl overflow-hidden" style={{ borderColor: accent }}>
-        <div className="px-5 py-3 text-white flex items-center justify-between" style={{ backgroundColor: accent }}>
-          <span className="font-mono text-xs font-bold tracking-wider uppercase">
-            {isNews ? 'Market News' : 'Bank Statement'}
+      <div
+        className="w-full max-w-[380px] rounded-2xl bg-[#FFFDF7] text-[#181B22] border-2 shadow-2xl overflow-hidden"
+        style={{ borderColor: accent }}
+      >
+        <div
+          className="px-5 py-3 text-white flex items-center justify-between gap-2"
+          style={{ backgroundColor: accent }}
+        >
+          <span className="font-mono text-xs font-extrabold tracking-wider uppercase">
+            {isNews ? 'Market News' : 'SMS Alert!'}
           </span>
-          <span className="text-xs opacity-90">{activeCard.playerName}</span>
+          <span className="text-xs font-semibold opacity-95 truncate">{activeCard.playerName}</span>
         </div>
         <div className="p-6 text-center space-y-3">
-          <h3 className="font-display font-extrabold text-xl text-[#181B22]">
+          <div className="flex justify-center">
+            <div className="p-2 rounded-2xl bg-[#F4F1EA] border border-[#E5DEC9] shadow-inner">
+              <SpecialTileArt kind={isNews ? 'market_news' : 'bank_statement'} size={64} />
+            </div>
+          </div>
+          <h3 className="font-display font-extrabold text-xl text-[#181B22] leading-snug">
             {activeCard.card.title}
           </h3>
           <p className="text-sm text-[#475569] leading-relaxed">
@@ -34,9 +46,9 @@ export function CardModal({ activeCard, onDismiss }: CardModalProps) {
             <button
               type="button"
               onClick={onDismiss}
-              className="px-6 py-2.5 rounded-lg text-sm font-semibold bg-[#181B22] text-[#F4F1EA] hover:bg-[#2A303C] transition-colors cursor-pointer"
+              className="px-6 py-2.5 rounded-xl text-sm font-bold bg-[#181B22] text-[#F4F1EA] hover:bg-[#2A303C] transition-colors cursor-pointer"
             >
-              Continue
+              Got it!
             </button>
           </div>
         </div>

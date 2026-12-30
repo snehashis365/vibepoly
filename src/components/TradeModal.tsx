@@ -148,7 +148,7 @@ export function TradeModal({
                   type="range"
                   min={0}
                   max={fromPlayer.cash}
-                  step={10}
+                  step={1000}
                   value={offerCash}
                   onChange={(e) => setOfferCash(Number(e.target.value))}
                   className="vp-slider w-full"
@@ -157,7 +157,7 @@ export function TradeModal({
 
               {fromPlayer.waiverCards > 0 && (
                 <label className="flex items-center justify-between text-xs cursor-pointer">
-                  <span>Jail Pass card(s) ($50 est.)</span>
+                  <span>Jail Pass card(s) ({formatMoney(5000)} est.)</span>
                   <input
                     type="number"
                     min={0}
@@ -222,7 +222,7 @@ export function TradeModal({
                   type="range"
                   min={0}
                   max={toPlayer.cash}
-                  step={10}
+                  step={1000}
                   value={requestCash}
                   onChange={(e) => setRequestCash(Number(e.target.value))}
                   className="vp-slider w-full"
@@ -231,7 +231,7 @@ export function TradeModal({
 
               {toPlayer.waiverCards > 0 && (
                 <label className="flex items-center justify-between text-xs cursor-pointer">
-                  <span>Jail Pass card(s) ($50 est.)</span>
+                  <span>Jail Pass card(s) ({formatMoney(5000)} est.)</span>
                   <input
                     type="number"
                     min={0}
@@ -284,9 +284,9 @@ export function TradeModal({
               <div className="flex items-center gap-2 font-mono tabular-nums">
                 <span
                   className={
-                    summary.netForSender > 30
+                    summary.netForSender > 3000
                       ? 'text-[#86EFAC] font-bold'
-                      : summary.netForSender < -30
+                      : summary.netForSender < -3000
                         ? 'text-[#FCA5A5] font-bold'
                         : 'text-[#D4A14A] font-bold'
                   }

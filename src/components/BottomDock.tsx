@@ -97,11 +97,11 @@ export function BottomDock({
               <>
                 <button
                   type="button"
-                  disabled={active.cash < 50}
+                  disabled={active.cash < 5000}
                   onClick={onPayAuditFine}
                   className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#262C37] text-[#F2F4F7] hover:bg-[#323A49] disabled:opacity-40 cursor-pointer whitespace-nowrap"
                 >
-                  Bail $50
+                  Bail {formatMoney(5000)}
                 </button>
                 {active.waiverCards > 0 && (
                   <button
@@ -148,15 +148,17 @@ export function BottomDock({
         {!diceStatusLabel && state.phase === 'action' && !pendingSpace && (
           <button
             type="button"
-            disabled={!isMyTurn}
+            disabled={!isMyTurn || !!state.pendingCasinoPlayerId}
             onClick={onEndTurn}
             className="px-4 py-2 rounded-lg text-xs font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-40 cursor-pointer whitespace-nowrap"
           >
             {!isMyTurn
               ? `${active?.name}'s Turn`
-              : state.canRollAgain && !active?.inTaxAudit
-                ? 'Roll Again'
-                : 'End Turn'}
+              : state.pendingCasinoPlayerId
+                ? 'Casino Active'
+                : state.canRollAgain && !active?.inTaxAudit
+                  ? 'Roll Again'
+                  : 'End Turn'}
           </button>
         )}
 

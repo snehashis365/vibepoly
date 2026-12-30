@@ -6,6 +6,7 @@ import {
   getCachedBrandLogoImage,
   loadBrandLogoImage,
 } from '../game/brandLogoUrls';
+import { formatCompactINR } from '../game/currency';
 import type { SpaceDef } from '../game/types';
 
 export interface TileAtlas {
@@ -38,6 +39,431 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+function drawPaydayCornerArt(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+  // Bright green + gold cash burst
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = '#DCFCE7';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Back banknote
+  ctx.save();
+  ctx.rotate(-0.24);
+  drawRoundedRect(ctx, -r * 0.9, -r * 0.45, r * 1.65, r * 0.85, r * 0.14);
+  ctx.fillStyle = '#15803D';
+  ctx.fill();
+  ctx.strokeStyle = '#052E16';
+  ctx.lineWidth = Math.max(2, r * 0.08);
+  ctx.stroke();
+  ctx.restore();
+
+  // Front banknote bundle with gold band
+  ctx.save();
+  ctx.rotate(0.14);
+  drawRoundedRect(ctx, -r * 0.85, -r * 0.4, r * 1.7, r * 0.9, r * 0.14);
+  ctx.fillStyle = '#22C55E';
+  ctx.fill();
+  ctx.strokeStyle = '#052E16';
+  ctx.lineWidth = Math.max(2, r * 0.08);
+  ctx.stroke();
+  ctx.fillStyle = '#FDE047';
+  ctx.fillRect(-r * 0.22, -r * 0.4, r * 0.44, r * 0.9);
+  ctx.strokeStyle = '#854D0E';
+  ctx.strokeRect(-r * 0.22, -r * 0.4, r * 0.44, r * 0.9);
+  ctx.fillStyle = '#713F12';
+  ctx.font = `900 ${Math.round(r * 0.62)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('₹', 0, r * 0.06);
+  ctx.restore();
+
+  // Floating coins
+  const drawCoin = (x: number, y: number, cr: number) => {
+    ctx.beginPath();
+    ctx.arc(x, y, cr, 0, Math.PI * 2);
+    ctx.fillStyle = '#FACC15';
+    ctx.fill();
+    ctx.strokeStyle = '#854D0E';
+    ctx.lineWidth = Math.max(2, cr * 0.22);
+    ctx.stroke();
+    ctx.fillStyle = '#713F12';
+    ctx.font = `900 ${Math.round(cr * 1.2)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('₹', x, y + 1);
+  };
+  drawCoin(-r * 0.72, -r * 0.64, r * 0.34);
+  drawCoin(r * 0.76, -r * 0.58, r * 0.36);
+  ctx.restore();
+}
+
+function drawJailCornerArt(ctx: CanvasRenderingContext2D, ix: number, iy: number, iw: number, ih: number) {
+  // Warm amber Just Visiting background
+  ctx.fillStyle = '#FEF3C7';
+  ctx.fillRect(ix + 5, iy + 5, iw - 10, ih - 10);
+
+  // Dark slate Jail Cell in upper-right quadrant
+  const cellX = ix + iw * 0.24;
+  const cellY = iy + ih * 0.06;
+  const cellW = iw * 0.7;
+  const cellH = ih * 0.62;
+  drawRoundedRect(ctx, cellX, cellY, cellW, cellH, 10);
+  ctx.fillStyle = '#475569';
+  ctx.fill();
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  // Cheeky cartoon prisoner peeking between bars
+  const px = cellX + cellW * 0.5;
+  const py = cellY + cellH * 0.42;
+  ctx.beginPath();
+  ctx.arc(px, py, cellW * 0.19, 0, Math.PI * 2);
+  ctx.fillStyle = '#FCD34D';
+  ctx.fill();
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = '#0F172A';
+  ctx.beginPath();
+  ctx.arc(px - cellW * 0.07, py - cellH * 0.03, 3.5, 0, Math.PI * 2);
+  ctx.arc(px + cellW * 0.07, py - cellH * 0.03, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Iron bars
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 6;
+  for (let i = 1; i <= 4; i++) {
+    const bx = cellX + (cellW * i) / 5;
+    ctx.beginPath();
+    ctx.moveTo(bx, cellY + 4);
+    ctx.lineTo(bx, cellY + cellH - 4);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#94A3B8';
+  ctx.fillRect(cellX + 2, cellY + cellH * 0.48, cellW - 4, 8);
+
+  // Bold IN JAIL label inside red ribbon on bars
+  drawRoundedRect(ctx, cellX + cellW * 0.14, cellY + cellH * 0.68, cellW * 0.72, cellH * 0.24, 6);
+  ctx.fillStyle = '#DC2626';
+  ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `900 ${Math.round(ih * 0.092)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('IN JAIL', cellX + cellW / 2, cellY + cellH * 0.8);
+
+  // Just Visiting side label (vertical on left) + bottom label
+  ctx.save();
+  ctx.translate(ix + iw * 0.13, iy + ih * 0.39);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = '#92400E';
+  ctx.font = `800 ${Math.round(ih * 0.068)}px "JetBrains Mono", monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('JUST', 0, 0);
+  ctx.restore();
+
+  ctx.fillStyle = '#92400E';
+  ctx.font = `900 ${Math.round(ih * 0.088)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('JUST VISITING', ix + iw * 0.54, iy + ih * 0.84, iw * 0.84);
+}
+
+function drawCasinoCornerArt(ctx: CanvasRenderingContext2D, ix: number, iy: number, iw: number, ih: number) {
+  // Deep royal purple + gold neon casino base
+  drawRoundedRect(ctx, ix + 5, iy + 5, iw - 10, ih - 10, 8);
+  ctx.fillStyle = '#3B0764';
+  ctx.fill();
+  ctx.strokeStyle = '#FACC15';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+
+  const cx = ix + iw / 2;
+  const cy = iy + ih * 0.38;
+  const s = Math.min(iw, ih) * 0.32;
+
+  // Playing card behind
+  ctx.save();
+  ctx.translate(cx - s * 0.42, cy);
+  ctx.rotate(-0.24);
+  drawRoundedRect(ctx, -s * 0.45, -s * 0.62, s * 0.9, s * 1.24, 8);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.strokeStyle = '#1E293B';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = '#DC2626';
+  ctx.font = `900 ${Math.round(s * 0.62)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('♥', 0, -s * 0.1);
+  ctx.restore();
+
+  // Bright red lucky die
+  ctx.save();
+  ctx.translate(cx + s * 0.25, cy + s * 0.06);
+  ctx.rotate(0.2);
+  drawRoundedRect(ctx, -s * 0.52, -s * 0.52, s * 1.04, s * 1.04, 12);
+  ctx.fillStyle = '#EF4444';
+  ctx.fill();
+  ctx.strokeStyle = '#FEF08A';
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  for (const [dx, dy] of [[-0.24, -0.24], [0.24, -0.24], [0, 0], [-0.24, 0.24], [0.24, 0.24]]) {
+    ctx.beginPath();
+    ctx.arc(dx * s, dy * s, s * 0.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Poker chip at bottom-left of artwork
+  ctx.beginPath();
+  ctx.arc(cx - s * 0.68, cy + s * 0.65, s * 0.34, 0, Math.PI * 2);
+  ctx.fillStyle = '#10B981';
+  ctx.fill();
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.fillStyle = '#FEF08A';
+  ctx.font = `900 ${Math.round(s * 0.38)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('₹', cx - s * 0.68, cy + s * 0.67);
+
+  ctx.fillStyle = '#FEF08A';
+  ctx.font = `900 ${Math.round(ih * 0.125)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('CASINO', cx, iy + ih * 0.78);
+  ctx.fillStyle = '#E9D5FF';
+  ctx.font = `800 ${Math.round(ih * 0.064)}px "JetBrains Mono", monospace`;
+  ctx.fillText('PICK 1–3 & ROLL', cx, iy + ih * 0.89);
+}
+
+function drawGoToJailCornerArt(ctx: CanvasRenderingContext2D, ix: number, iy: number, iw: number, ih: number) {
+  ctx.fillStyle = '#DBEAFE';
+  ctx.fillRect(ix + 5, iy + 5, iw - 10, ih - 10);
+
+  const cx = ix + iw / 2;
+  const cy = iy + ih * 0.38;
+  const r = Math.min(iw, ih) * 0.22;
+
+  // Shoulders
+  ctx.fillStyle = '#1E3A8A';
+  ctx.beginPath();
+  ctx.arc(cx, cy + r * 1.45, r * 1.15, Math.PI, 0);
+  ctx.fill();
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+
+  // Head
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.88, 0, Math.PI * 2);
+  ctx.fillStyle = '#FDBA74';
+  ctx.fill();
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+
+  // Police peaked cap
+  ctx.fillStyle = '#1E40AF';
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.95, cy - r * 0.45);
+  ctx.lineTo(cx, cy - r * 1.35);
+  ctx.lineTo(cx + r * 0.95, cy - r * 0.45);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#0F172A';
+  drawRoundedRect(ctx, cx - r * 1.0, cy - r * 0.56, r * 2.0, r * 0.28, 5);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx, cy - r * 0.88, r * 0.22, 0, Math.PI * 2);
+  ctx.fillStyle = '#FACC15';
+  ctx.fill();
+
+  // Eyes & cartoon handlebar mustache
+  ctx.fillStyle = '#0F172A';
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.28, cy + r * 0.02, r * 0.11, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.28, cy + r * 0.02, r * 0.11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#451A03';
+  ctx.beginPath();
+  ctx.ellipse(cx - r * 0.24, cy + r * 0.34, r * 0.3, r * 0.14, -0.25, 0, Math.PI * 2);
+  ctx.ellipse(cx + r * 0.24, cy + r * 0.34, r * 0.3, r * 0.14, 0.25, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Whistle & badge
+  ctx.beginPath();
+  ctx.arc(cx + r * 0.9, cy + r * 0.55, r * 0.24, 0, Math.PI * 2);
+  ctx.fillStyle = '#E2E8F0';
+  ctx.fill();
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.5, cy + r * 1.0, r * 0.18, 0, Math.PI * 2);
+  ctx.fillStyle = '#FACC15';
+  ctx.fill();
+
+  ctx.fillStyle = '#991B1B';
+  ctx.font = `900 ${Math.round(ih * 0.11)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('GO TO JAIL', cx, iy + ih * 0.78);
+  ctx.fillStyle = '#1E3A8A';
+  ctx.font = `800 ${Math.round(ih * 0.062)}px "JetBrains Mono", monospace`;
+  ctx.fillText('BUSTED! MOVE #10', cx, iy + ih * 0.89);
+}
+
+function drawSpecialSmallTileArt(
+  ctx: CanvasRenderingContext2D,
+  space: SpaceDef,
+  cx: number,
+  cy: number,
+  size: number
+) {
+  const s = size * 0.5;
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  if (space.kind === 'tax' && space.index === 4) {
+    // Taxman Raid: piggy bank + flying ₹ + magnifying glass
+    drawRoundedRect(ctx, -s * 1.15, -s * 0.85, s * 2.3, s * 1.7, s * 0.28);
+    ctx.fillStyle = '#FEE2E2';
+    ctx.fill();
+    ctx.strokeStyle = '#DC2626';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(-s * 0.12, s * 0.12, s * 0.6, s * 0.45, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#F472B6';
+    ctx.fill();
+    ctx.strokeStyle = '#831843';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.fillStyle = '#22C55E';
+    ctx.fillRect(-s * 0.3, -s * 0.65, s * 0.58, s * 0.32);
+    ctx.fillStyle = '#FEF08A';
+    ctx.font = `900 ${Math.round(s * 0.3)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('₹', -s * 0.01, -s * 0.48);
+    ctx.beginPath();
+    ctx.arc(s * 0.55, s * 0.2, s * 0.3, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(186,230,253,0.75)';
+    ctx.fill();
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (space.kind === 'tax' && space.index === 38) {
+    // Bling Tax: crown + sparkling diamond
+    drawRoundedRect(ctx, -s * 1.15, -s * 0.85, s * 2.3, s * 1.7, s * 0.28);
+    ctx.fillStyle = '#F3E8FF';
+    ctx.fill();
+    ctx.strokeStyle = '#9333EA';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.48, -s * 0.22);
+    ctx.lineTo(-s * 0.36, -s * 0.66);
+    ctx.lineTo(0, -s * 0.38);
+    ctx.lineTo(s * 0.36, -s * 0.66);
+    ctx.lineTo(s * 0.48, -s * 0.22);
+    ctx.closePath();
+    ctx.fillStyle = '#FACC15';
+    ctx.fill();
+    ctx.strokeStyle = '#854D0E';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.68);
+    ctx.lineTo(-s * 0.62, s * 0.06);
+    ctx.lineTo(-s * 0.34, -s * 0.16);
+    ctx.lineTo(s * 0.34, -s * 0.16);
+    ctx.lineTo(s * 0.62, s * 0.06);
+    ctx.closePath();
+    ctx.fillStyle = '#38BDF8';
+    ctx.fill();
+    ctx.strokeStyle = '#0C4A6E';
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (space.kind === 'bank_statement') {
+    // SMS Alert! phone + green ping bubble
+    drawRoundedRect(ctx, -s * 1.15, -s * 0.85, s * 2.3, s * 1.7, s * 0.28);
+    ctx.fillStyle = '#DBEAFE';
+    ctx.fill();
+    ctx.strokeStyle = '#2563EB';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    drawRoundedRect(ctx, -s * 0.68, -s * 0.64, s * 0.9, s * 1.28, s * 0.16);
+    ctx.fillStyle = '#1E293B';
+    ctx.fill();
+    drawRoundedRect(ctx, -s * 0.56, -s * 0.48, s * 0.66, s * 0.88, s * 0.08);
+    ctx.fillStyle = '#EFF6FF';
+    ctx.fill();
+    drawRoundedRect(ctx, -s * 0.2, -s * 0.5, s * 1.15, s * 0.68, s * 0.2);
+    ctx.fillStyle = '#22C55E';
+    ctx.fill();
+    ctx.strokeStyle = '#14532D';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `900 ${Math.round(s * 0.42)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('₹!', s * 0.37, -s * 0.15);
+    ctx.restore();
+    return;
+  }
+
+  if (space.kind === 'market_news') {
+    drawRoundedRect(ctx, -s * 1.15, -s * 0.85, s * 2.3, s * 1.7, s * 0.28);
+    ctx.fillStyle = '#FFEDD5';
+    ctx.fill();
+    ctx.strokeStyle = '#EA580C';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = '#16A34A';
+    ctx.lineWidth = Math.max(4, s * 0.16);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.72, s * 0.46);
+    ctx.lineTo(-s * 0.18, -s * 0.06);
+    ctx.lineTo(s * 0.16, s * 0.2);
+    ctx.lineTo(s * 0.68, -s * 0.42);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(-s * 0.52, -s * 0.32, s * 0.26, 0, Math.PI * 2);
+    ctx.fillStyle = '#F97316';
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `900 ${Math.round(s * 0.38)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', -s * 0.52, -s * 0.3);
+    ctx.restore();
+    return;
+  }
+
+  ctx.restore();
+}
+
 function drawSpaceCell(
   ctx: CanvasRenderingContext2D,
   space: SpaceDef,
@@ -68,48 +494,34 @@ function drawSpaceCell(
     space.kind === 'go_to_audit';
 
   if (isCorner) {
-    // Rich corner accent ring
-    ctx.fillStyle = space.color;
-    ctx.globalAlpha = 0.14;
-    ctx.fillRect(ix + 6, iy + 6, iw - 12, ih - 12);
-    ctx.globalAlpha = 1;
-
-    // Center badge
-    const cx = x + w / 2;
-    const cy = y + h / 2;
-    ctx.fillStyle = space.color;
-    ctx.beginPath();
-    ctx.arc(cx, cy - h * 0.08, Math.min(iw, ih) * 0.25, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#F8F6F2';
-    ctx.font = `800 ${Math.round(h * 0.17)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(space.monogram, cx, cy - h * 0.075);
-
-    ctx.fillStyle = '#1B1F27';
-    ctx.font = `800 ${Math.round(h * 0.105)}px "Plus Jakarta Sans", sans-serif`;
-    ctx.fillText(space.shortName, cx, cy + h * 0.26);
-
     if (space.kind === 'payday') {
-      ctx.fillStyle = '#8B651A';
-      ctx.font = `700 ${Math.round(h * 0.062)}px "JetBrains Mono", monospace`;
-      ctx.fillText('COLLECT SALARY', cx, cy + h * 0.36, iw * 0.86);
-    } else if (space.kind === 'audit') {
-      ctx.fillStyle = '#8F2D2D';
-      ctx.font = `700 ${Math.round(h * 0.058)}px "JetBrains Mono", monospace`;
-      ctx.fillText('IN JAIL / VISITING', cx, cy + h * 0.36, iw * 0.86);
-    } else if (space.kind === 'cashback') {
-      ctx.fillStyle = '#246B44';
-      ctx.font = `700 ${Math.round(h * 0.062)}px "JetBrains Mono", monospace`;
-      ctx.fillText('BONUS POT', cx, cy + h * 0.36, iw * 0.86);
-    } else if (space.kind === 'go_to_audit') {
-      ctx.fillStyle = '#8F2D2D';
-      ctx.font = `700 ${Math.round(h * 0.062)}px "JetBrains Mono", monospace`;
-      ctx.fillText('MOVE TO #10', cx, cy + h * 0.36, iw * 0.86);
+      ctx.fillStyle = '#F0FDF4';
+      ctx.fillRect(ix + 4, iy + 4, iw - 8, ih - 8);
+      const cx = x + w / 2;
+      const cy = y + h * 0.4;
+      drawPaydayCornerArt(ctx, cx, cy, Math.min(iw, ih) * 0.27);
+      ctx.fillStyle = '#14532D';
+      ctx.font = `900 ${Math.round(h * 0.125)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('PAYDAY', cx, y + h * 0.77);
+      ctx.fillStyle = '#15803D';
+      ctx.font = `800 ${Math.round(h * 0.072)}px "JetBrains Mono", monospace`;
+      ctx.fillText('COLLECT ₹20K', cx, y + h * 0.88, iw * 0.86);
+      return;
     }
-    return;
+    if (space.kind === 'audit') {
+      drawJailCornerArt(ctx, ix, iy, iw, ih);
+      return;
+    }
+    if (space.kind === 'cashback') {
+      drawCasinoCornerArt(ctx, ix, iy, iw, ih);
+      return;
+    }
+    if (space.kind === 'go_to_audit') {
+      drawGoToJailCornerArt(ctx, ix, iy, iw, ih);
+      return;
+    }
   }
 
   // Colored header strip at top of tile (oriented inward toward board center)
@@ -122,15 +534,11 @@ function drawSpaceCell(
   } else if (space.kind === 'payment' || space.kind === 'courier') {
     ctx.fillStyle = space.color;
     ctx.fillRect(ix + 2, iy + 2, iw - 4, Math.round(barH * 0.56));
-  } else if (space.kind === 'market_news' || space.kind === 'bank_statement') {
+  } else if (space.kind === 'market_news' || space.kind === 'bank_statement' || space.kind === 'tax') {
     ctx.fillStyle = space.color;
-    ctx.fillRect(ix + 2, iy + 2, iw - 4, Math.round(barH * 0.48));
-  } else if (space.kind === 'tax') {
-    ctx.fillStyle = '#334155';
     ctx.fillRect(ix + 2, iy + 2, iw - 4, Math.round(barH * 0.48));
   }
 
-  // Real-life brand logo inside middle zone (draws loaded internet SVG if ready, else crisp procedural emblem)
   const cx = x + w / 2;
   const badgeY = iy + ih * 0.46;
   const logoSize = Math.min(iw * 0.72, ih * 0.34);
@@ -138,7 +546,10 @@ function drawSpaceCell(
   const logoImg = getCachedBrandLogoImage(space.index);
   let drewLogo = false;
 
-  if (logoImg && logoMeta) {
+  if (space.kind === 'tax' || space.kind === 'bank_statement' || space.kind === 'market_news') {
+    drawSpecialSmallTileArt(ctx, space, cx, badgeY, logoSize);
+    drewLogo = true;
+  } else if (logoImg && logoMeta) {
     try {
       const isWhiteBg = !logoMeta.bg || logoMeta.bg.toUpperCase() === '#FFFFFF';
       const boxW = Math.min(iw * 0.94, logoSize * 1.56);
@@ -197,6 +608,7 @@ function drawSpaceCell(
   ctx.fillStyle = '#0F1319';
   const nameFont = space.shortName.length > 10 ? ih * 0.095 : ih * 0.112;
   ctx.font = `800 ${Math.round(nameFont)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.textAlign = 'center';
   const words = space.shortName.split(' ');
   if (words.length >= 2 && space.shortName.length > 9) {
     ctx.fillText(words[0], cx, iy + ih * 0.675);
@@ -205,24 +617,24 @@ function drawSpaceCell(
     ctx.fillText(space.shortName, cx, iy + ih * 0.71);
   }
 
-  // Price / fee footer
+  // Price / fee footer in compact ₹
   ctx.textBaseline = 'middle';
   if (space.price > 0) {
     ctx.fillStyle = '#1F2530';
-    ctx.font = `800 ${Math.round(ih * 0.112)}px "JetBrains Mono", monospace`;
-    ctx.fillText(`$${space.price}`, cx, iy + ih * 0.89);
+    ctx.font = `800 ${Math.round(ih * 0.108)}px "JetBrains Mono", monospace`;
+    ctx.fillText(formatCompactINR(space.price), cx, iy + ih * 0.89);
   } else if (space.taxAmount) {
     ctx.fillStyle = '#991B1B';
-    ctx.font = `800 ${Math.round(ih * 0.1)}px "JetBrains Mono", monospace`;
-    ctx.fillText(`PAY $${space.taxAmount}`, cx, iy + ih * 0.89);
+    ctx.font = `800 ${Math.round(ih * 0.096)}px "JetBrains Mono", monospace`;
+    ctx.fillText(`PAY ${formatCompactINR(space.taxAmount)}`, cx, iy + ih * 0.89);
   } else if (space.kind === 'market_news') {
     ctx.fillStyle = '#9A4D12';
-    ctx.font = `800 ${Math.round(ih * 0.082)}px "DM Sans", sans-serif`;
+    ctx.font = `800 ${Math.round(ih * 0.08)}px "DM Sans", sans-serif`;
     ctx.fillText('DRAW CARD', cx, iy + ih * 0.89);
   } else if (space.kind === 'bank_statement') {
     ctx.fillStyle = '#1D4ED8';
-    ctx.font = `800 ${Math.round(ih * 0.082)}px "DM Sans", sans-serif`;
-    ctx.fillText('DRAW CARD', cx, iy + ih * 0.89);
+    ctx.font = `800 ${Math.round(ih * 0.08)}px "DM Sans", sans-serif`;
+    ctx.fillText('OPEN SMS', cx, iy + ih * 0.89);
   }
 }
 
@@ -366,7 +778,7 @@ export function buildCenterBoardTexture(size = 1024, anisotropy = 4): THREE.Canv
   ctx.fillText('GLOBAL EVENTS', 0, size * 0.025);
   ctx.restore();
 
-  // Bank Statement deck mat (bottom-right diagonal)
+  // SMS Alert! deck mat (bottom-right diagonal)
   ctx.save();
   ctx.translate(size * 0.74, size * 0.74);
   ctx.rotate(-Math.PI / 4);
@@ -377,13 +789,13 @@ export function buildCenterBoardTexture(size = 1024, anisotropy = 4): THREE.Canv
   ctx.lineWidth = 4;
   ctx.stroke();
   ctx.fillStyle = '#1E40AF';
-  ctx.font = `800 ${Math.round(size * 0.026)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `800 ${Math.round(size * 0.028)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('BANK STATEMENT', 0, -size * 0.014);
+  ctx.fillText('SMS ALERT! ₹', 0, -size * 0.014);
   ctx.fillStyle = '#1D4ED8';
   ctx.font = `700 ${Math.round(size * 0.017)}px "DM Sans", sans-serif`;
-  ctx.fillText('TREASURY DECK', 0, size * 0.025);
+  ctx.fillText('SURPRISE PING DECK', 0, size * 0.025);
   ctx.restore();
 
   // Subtle recessed dice tray ring in the exact center
@@ -416,8 +828,8 @@ export function buildCenterBoardTexture(size = 1024, anisotropy = 4): THREE.Canv
   ctx.fillText('VIBEPOLY', 0, -size * 0.008);
 
   ctx.fillStyle = '#FEF08A';
-  ctx.font = `800 ${Math.round(size * 0.017)}px "JetBrains Mono", monospace`;
-  ctx.fillText('GLOBAL BRANDS EDITION', 0, size * 0.042);
+  ctx.font = `800 ${Math.round(size * 0.018)}px "JetBrains Mono", monospace`;
+  ctx.fillText('INDIA EDITION · ₹', 0, size * 0.042);
   ctx.restore();
 
   const texture = new THREE.CanvasTexture(canvas);

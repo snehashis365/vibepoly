@@ -42,12 +42,12 @@ export function AuctionBar({ state, actingPlayerId, onBid, onPass, onExpire }: A
   const bidderId = state.mode === 'local' ? selectedLocalBidder : actingPlayerId;
   const bidder = state.players.find((p) => p.id === bidderId);
 
-  const startBid = auction.startingBid ?? 10;
-  const minBid = auction.highestBid > 0 ? auction.highestBid + 10 : startBid;
+  const startBid = auction.startingBid ?? 1000;
+  const minBid = auction.highestBid > 0 ? auction.highestBid + 1000 : startBid;
   const quickBids =
     auction.highestBid > 0
-      ? [minBid, auction.highestBid + 50, auction.highestBid + 100]
-      : [startBid, startBid + 40, startBid + 90];
+      ? [minBid, auction.highestBid + 5000, auction.highestBid + 10000]
+      : [startBid, startBid + 4000, startBid + 9000];
 
   return (
     <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(660px,94vw)] rounded-xl bg-[#151920]/96 border border-[#D4A14A]/70 shadow-2xl px-4 py-3 text-[#F2F4F7] pointer-events-auto">

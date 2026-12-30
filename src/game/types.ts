@@ -207,6 +207,18 @@ export interface GameState {
   rngSeed: number;
   turnDeadline: number | null;
   pendingBuySpaceIndex: number | null;
+  pendingCasinoPlayerId?: string | null;
+  lastCasinoResult?: {
+    playerId: string;
+    playerName: string;
+    chosenNumbers: number[];
+    bet: number;
+    rolledDie: number;
+    won: boolean;
+    payout: number;
+    netDelta: number;
+    timestamp: number;
+  } | null;
   buildsThisTurn: number;
   actionSeq: number;
 }
@@ -228,7 +240,8 @@ export type GameEvent =
   | { type: 'TRADE_COMPLETED'; fromPlayerId: string; toPlayerId: string }
   | { type: 'TURN_CHANGED'; playerId: string }
   | { type: 'VICTORY'; winnerId: string }
-  | { type: 'CASH_CHANGE'; playerId: string; delta: number };
+  | { type: 'CASH_CHANGE'; playerId: string; delta: number }
+  | { type: 'CASINO_RESOLVED'; playerId: string; rolledDie: number; won: boolean; netDelta: number };
 
 export type GameAction =
   | {
@@ -294,7 +307,16 @@ export type GameAction =
   | { type: 'DECLARE_BANKRUPTCY'; playerId: string; now?: number }
   | { type: 'END_TURN'; playerId: string; now?: number }
   | { type: 'TURN_TIMEOUT'; now?: number }
-  | { type: 'SET_PEER_STATUS'; playerId: string; status: ConnectionStatus; peerId?: string | null };
+  | { type: 'SET_PEER_STATUS'; playerId: string; status: ConnectionStatus; peerId?: string | null }
+  | {
+      type: 'PLAY_CASINO';
+      playerId: string;
+      chosenNumbers: number[];
+      bet: number;
+      rolledDie: number;
+      now?: number;
+    }
+  | { type: 'SKIP_CASINO'; playerId: string };
 
 export interface ReduceResult {
   state: GameState;

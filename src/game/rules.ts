@@ -7,6 +7,7 @@ import {
   TOKEN_OPTIONS,
 } from './boardData';
 import { GROUP_LABELS } from './boardData';
+import { formatINR } from './currency';
 import type {
   BotDifficulty,
   GameMode,
@@ -15,6 +16,7 @@ import type {
   PlayerState,
   PropertyGroup,
   SpaceState,
+  TokenShape,
   TradeOffer,
 } from './types';
 
@@ -60,6 +62,8 @@ export function createInitialGameState(
     rngSeed: 1337,
     turnDeadline: null,
     pendingBuySpaceIndex: null,
+    pendingCasinoPlayerId: null,
+    lastCasinoResult: null,
     buildsThisTurn: 0,
     actionSeq: 0,
   };
@@ -270,7 +274,7 @@ export function calculateRent(
     const ownedCount = state.spaces.filter(
       (s) => s.kind === 'payment' && s.ownerId === owner.id && !s.mortgaged
     ).length;
-    const base = space.rent[Math.max(0, ownedCount - 1)] ?? 25;
+    const base = space.rent[Math.max(0, ownedCount - 1)] ?? 2500;
     return base * rentMultiplier;
   }
 
@@ -279,7 +283,7 @@ export function calculateRent(
       (s) => s.kind === 'courier' && s.ownerId === owner.id && !s.mortgaged
     ).length;
     const factor = ownedCount >= 2 ? 10 : 4;
-    return diceTotal * Math.max(factor, rentMultiplier > 1 ? rentMultiplier : factor);
+    return diceTotal * Math.max(factor, rentMultiplier > 1 ? rentMultiplier : factor) * 100;
   }
 
   return 0;
@@ -338,7 +342,26 @@ export function getDebtResolutionSuggestions(
 
 export function getAuctionStartBid(price: number, startPercent: number): number {
   const clamped = Math.max(10, Math.min(100, Math.round(startPercent / 10) * 10));
-  return Math.max(10, Math.round((price * clamped) / 100 / 10) * 10);
+  return Math.max(1000, Math.round((price * clamped) / 100 / 1000) * 1000);
+}
+
+export const CASINO_MIN_BET = 1000;
+export const CASINO_MAX_BET = 50000;
+
+/** Total return multiplier based on how many numbers (1–3) are chosen on a 1–6 die roll. */
+export function getCasinoMultiplier(pickCount: number): number {
+  if (pickCount === 1) return 5;
+  if (pickCount === 2) return 2.5;
+  return 1.5;
+}
+
+/** Gross payout returned when a Casino pick matches the rolled die. */
+export function calculateCasinoPayout(bet: number, pickCount: number): number {
+  return Math.round(bet * getCasinoMultiplier(pickCount));
+}
+
+export function calculateCasinoWinChancePercent(pickCount: number): number {
+  return Math.round((Math.max(1, Math.min(3, pickCount)) / 6) * 100);
 }
 
 export interface TradeValueSummary {
@@ -357,7 +380,7 @@ export interface TradeValueSummary {
   fairnessLabel: 'Balanced' | 'Favors You' | 'Favors Them';
 }
 
-const JAIL_PASS_VALUE = 50;
+const JAIL_PASS_VALUE = 5000;
 
 export function getSpaceTradeValue(space: SpaceState): number {
   return space.mortgaged ? Math.round(space.mortgageValue * 0.65) : space.price;
@@ -438,7 +461,7 @@ export function summarizeTradeValue(
 
   const viewerNet = viewerPerspective === 'sender' ? netForSender : netForRecipient;
   const fairnessLabel =
-    Math.abs(viewerNet) <= 30
+    Math.abs(viewerNet) <= 3000
       ? 'Balanced'
       : viewerNet > 0
         ? 'Favors You'
@@ -460,5 +483,168 @@ export function summarizeTradeValue(
 }
 
 export function formatMoney(amount: number): string {
-  return `$${Math.round(amount).toLocaleString('en-US')}`;
+  return formatINR(amount);
+}
+
+export function normalizeLobbyName(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').slice(0, 20);
+}
+
+export interface TakenLobbyClaims {
+  names: Map<string, string>;
+  colors: Map<string, string>;
+  tokens: Map<TokenShape, string>;
+}
+
+/** Collects display names, accent colors, and 3D pieces already claimed by other players in a lobby. */
+export function getTakenLobbyClaims(
+  players: PlayerState[],
+  excludePlayerId?: string
+): TakenLobbyClaims {
+  const names = new Map<string, string>();
+  const colors = new Map<string, string>();
+  const tokens = new Map<TokenShape, string>();
+  for (const p of players) {
+    if (excludePlayerId && p.id === excludePlayerId) continue;
+    const normName = normalizeLobbyName(p.name).toLowerCase();
+    if (normName) names.set(normName, p.name);
+    if (p.accentColor) colors.set(p.accentColor.toLowerCase(), p.name);
+    if (p.tokenShape) tokens.set(p.tokenShape, p.name);
+  }
+  return { names, colors, tokens };
+}
+
+/**
+ * Resolves a player's desired name, color, and 3D token so zero duplicates exist in the lobby.
+ * Used when new players join or when merging concurrent P2P lobby states.
+ */
+export function resolveUniqueLobbyClaim(
+  existingPlayers: PlayerState[],
+  desired: { name: string; accentColor: string; tokenShape: TokenShape },
+  excludePlayerId?: string
+): { name: string; accentColor: string; tokenShape: TokenShape; adjusted: boolean } {
+  const taken = getTakenLobbyClaims(existingPlayers, excludePlayerId);
+  let adjusted = false;
+
+  const baseName = normalizeLobbyName(desired.name) || `Player ${existingPlayers.length + 1}`;
+  let name = baseName;
+  if (taken.names.has(name.toLowerCase())) {
+    adjusted = true;
+    let suffix = 2;
+    while (suffix < 100) {
+      const candidate = `${baseName.slice(0, 20 - String(suffix).length - 1)} ${suffix}`;
+      if (!taken.names.has(candidate.toLowerCase())) {
+        name = candidate;
+        break;
+      }
+      suffix += 1;
+    }
+  }
+
+  let accentColor = desired.accentColor;
+  if (!accentColor || taken.colors.has(accentColor.toLowerCase())) {
+    const freeColor = PLAYER_ACCENT_COLORS.find((c) => !taken.colors.has(c.toLowerCase()));
+    if (freeColor) {
+      accentColor = freeColor;
+      adjusted = true;
+    }
+  }
+
+  let tokenShape = desired.tokenShape;
+  if (!tokenShape || taken.tokens.has(tokenShape)) {
+    const freeToken = TOKEN_OPTIONS.find((t) => !taken.tokens.has(t.id));
+    if (freeToken) {
+      tokenShape = freeToken.id;
+      adjusted = true;
+    }
+  }
+
+  return { name, accentColor, tokenShape, adjusted };
+}
+
+/**
+ * Deterministically merges two concurrent P2P lobby states so peers never silently drop each other
+ * when both initialize at stateVersion = 1. Keeps the larger/newer/lowest-ID host roster first and
+ * auto-resolves any name/color/token collisions from the merged side.
+ */
+export function mergeLobbyStates(local: GameState, remote: GameState): GameState {
+  if (local.phase !== 'lobby' || remote.phase !== 'lobby') {
+    return remote.stateVersion > local.stateVersion ? remote : local;
+  }
+
+  const localHostId = local.players.find((p) => p.isHost)?.id ?? local.players[0]?.id ?? 'zzz';
+  const remoteHostId = remote.players.find((p) => p.isHost)?.id ?? remote.players[0]?.id ?? 'zzz';
+
+  let base: GameState;
+  let incoming: GameState;
+  if (remote.players.length > local.players.length) {
+    base = remote;
+    incoming = local;
+  } else if (local.players.length > remote.players.length) {
+    base = local;
+    incoming = remote;
+  } else if (remote.stateVersion > local.stateVersion) {
+    base = remote;
+    incoming = local;
+  } else if (local.stateVersion > remote.stateVersion) {
+    base = local;
+    incoming = remote;
+  } else if (remoteHostId < localHostId) {
+    base = remote;
+    incoming = local;
+  } else {
+    base = local;
+    incoming = remote;
+  }
+
+  const mergedPlayers: PlayerState[] = base.players.map((p) => ({ ...p }));
+  const seenIds = new Set(mergedPlayers.map((p) => p.id));
+  const maxPlayers = base.houseRules.maxPlayers;
+
+  for (const p of incoming.players) {
+    if (seenIds.has(p.id)) continue;
+    if (mergedPlayers.length >= maxPlayers) break;
+    const claim = resolveUniqueLobbyClaim(mergedPlayers, {
+      name: p.name,
+      accentColor: p.accentColor,
+      tokenShape: p.tokenShape,
+    });
+    mergedPlayers.push({
+      ...p,
+      name: claim.name,
+      accentColor: claim.accentColor,
+      tokenShape: claim.tokenShape,
+      cash: base.houseRules.startingCash,
+      isHost: false,
+    });
+    seenIds.add(p.id);
+  }
+
+  // Ensure exactly one host
+  let hostAssigned = false;
+  for (const p of mergedPlayers) {
+    if (p.isHost && !hostAssigned) {
+      hostAssigned = true;
+    } else {
+      p.isHost = false;
+    }
+  }
+  if (!hostAssigned && mergedPlayers.length > 0) {
+    mergedPlayers[0].isHost = true;
+  }
+
+  const unchanged =
+    base === local &&
+    mergedPlayers.length === local.players.length &&
+    mergedPlayers.every((p, i) => p.id === local.players[i]?.id);
+
+  return {
+    ...base,
+    players: mergedPlayers,
+    turnOrder: mergedPlayers.map((p) => p.id),
+    stateVersion: unchanged ? local.stateVersion : Math.max(local.stateVersion, remote.stateVersion) + 1,
+    spaces: base.spaces.map((s) => ({ ...s })),
+    houseRules: { ...base.houseRules },
+    eventLog: [...base.eventLog],
+  };
 }

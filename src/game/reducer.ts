@@ -1,6 +1,8 @@
 import { ALL_CARDS_BY_ID } from './boardData';
+import { formatINR } from './currency';
 import { deriveSyncHashSeed, shuffleDeterministic } from './rng';
 import {
+  calculateCasinoPayout,
   calculateRent,
   canBuildOnSpace,
   canMortgageSpace,
@@ -10,7 +12,10 @@ import {
   getActivePlayer,
   getAuctionStartBid,
   getPlayerById,
+  getTakenLobbyClaims,
   getUnmortgageCost,
+  normalizeLobbyName,
+  resolveUniqueLobbyClaim,
 } from './rules';
 import type {
   GameAction,
@@ -116,6 +121,7 @@ function sendToTaxAudit(state: GameState, player: PlayerState, events: GameEvent
   state.doublesStreak = 0;
   state.canRollAgain = false;
   state.pendingBuySpaceIndex = null;
+  state.pendingCasinoPlayerId = null;
   events.push({ type: 'TOKEN_MOVED', playerId: player.id, from, to: 10, path: [10], instant: true });
   events.push({ type: 'PLAYER_AUDITED', playerId: player.id });
   pushLog(state, `${player.name} was sent to Jail!`, 'warn', player.accentColor);
@@ -144,7 +150,7 @@ function chargePlayer(
       state.cashbackPot += amount;
       events.push({ type: 'TAX_POOLED', amount });
     }
-    pushLog(state, `${debtor.name} paid $${amount} (${reason}).`, 'money', debtor.accentColor);
+    pushLog(state, `${debtor.name} paid ${formatINR(amount)} (${reason}).`, 'money', debtor.accentColor);
   } else {
     state.debt = {
       debtorId: debtor.id,
@@ -157,7 +163,7 @@ function chargePlayer(
     state.pendingBuySpaceIndex = null;
     pushLog(
       state,
-      `${debtor.name} owes $${amount} (${reason}) — raise $${amount - debtor.cash} to settle.`,
+      `${debtor.name} owes ${formatINR(amount)} (${reason}) — raise ${formatINR(amount - debtor.cash)} to settle.`,
       'warn',
       debtor.accentColor
     );
@@ -184,8 +190,8 @@ function creditPaydayIfPassed(
   pushLog(
     state,
     isDoubled
-      ? `${player.name} landed on Payday! Collected 2× salary ($${salary}).`
-      : `${player.name} passed Payday and collected $${salary}.`,
+      ? `${player.name} landed on Payday! Collected 2× salary (${formatINR(salary)}).`
+      : `${player.name} passed Payday and collected ${formatINR(salary)}.`,
     'money',
     player.accentColor
   );
@@ -236,13 +242,14 @@ function resolveLanding(
       events.push({ type: 'CASH_CHANGE', playerId: player.id, delta: pot });
       pushLog(
         state,
-        `${player.name} claimed the Cashback Lounge jackpot: $${pot}!`,
+        `${player.name} hit the Casino Jackpot: ${formatINR(pot)}!`,
         'buy',
         player.accentColor
       );
     } else {
-      pushLog(state, `${player.name} relaxed at the Cashback Lounge.`, 'neutral', player.accentColor);
+      pushLog(state, `${player.name} stepped into the Casino! Pick 1–3 numbers to roll.`, 'card', player.accentColor);
     }
+    state.pendingCasinoPlayerId = player.id;
     state.phase = 'action';
     return;
   }
@@ -254,7 +261,7 @@ function resolveLanding(
   }
 
   if (space.kind === 'tax') {
-    const tax = space.taxAmount ?? 100;
+    const tax = space.taxAmount ?? 10000;
     state.phase = 'action';
     chargePlayer(state, player, tax, null, space.name, events, true);
     return;
@@ -275,7 +282,7 @@ function resolveLanding(
     state.phase = 'action';
     pushLog(
       state,
-      `${player.name} landed on ${space.name} ($${space.price}).`,
+      `${player.name} landed on ${space.name} (${formatINR(space.price)}).`,
       'neutral',
       player.accentColor
     );
@@ -317,7 +324,7 @@ function drawAndResolveCard(
   events.push({ type: 'CARD_DRAWN', deck, title: card.title });
   pushLog(
     state,
-    `${player.name} drew ${deck === 'market_news' ? 'Market News' : 'Bank Statement'}: "${card.title}".`,
+    `${player.name} drew ${deck === 'market_news' ? 'Market News' : 'SMS Alert!'}: "${card.title}".`,
     'card',
     player.accentColor
   );
@@ -448,6 +455,7 @@ function advanceTurn(state: GameState, events: GameEvent[], now?: number): void 
       state.hasRolledThisTurn = false;
       state.canRollAgain = false;
       state.pendingBuySpaceIndex = null;
+      state.pendingCasinoPlayerId = null;
       state.buildsThisTurn = 0;
       state.phase = 'rolling';
       setTurnTimer(state, now);
@@ -467,10 +475,19 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       if (state.phase !== 'lobby') return fail(inputState, 'Match already started.');
       const existing = state.players.find((p) => p.id === action.player.id);
       if (existing) {
-        existing.peerId = action.player.peerId;
-        existing.name = action.player.name.trim().slice(0, 20) || existing.name;
-        existing.accentColor = action.player.accentColor;
-        existing.tokenShape = action.player.tokenShape;
+        const claim = resolveUniqueLobbyClaim(
+          state.players,
+          {
+            name: action.player.name || existing.name,
+            accentColor: action.player.accentColor || existing.accentColor,
+            tokenShape: action.player.tokenShape || existing.tokenShape,
+          },
+          existing.id
+        );
+        if (action.player.peerId) existing.peerId = action.player.peerId;
+        existing.name = claim.name;
+        existing.accentColor = claim.accentColor;
+        existing.tokenShape = claim.tokenShape;
         existing.avatarDataUrl = action.player.avatarDataUrl;
         existing.connectionStatus = action.player.connectionStatus ?? 'connected';
         bumpVersion(state);
@@ -479,12 +496,17 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       if (state.players.length >= state.houseRules.maxPlayers) {
         return fail(inputState, 'Room is full.');
       }
+      const claim = resolveUniqueLobbyClaim(state.players, {
+        name: action.player.name || `Player ${state.players.length + 1}`,
+        accentColor: action.player.accentColor,
+        tokenShape: action.player.tokenShape,
+      });
       const p: PlayerState = {
         id: action.player.id,
         peerId: action.player.peerId,
-        name: action.player.name.trim().slice(0, 20) || `Player ${state.players.length + 1}`,
-        accentColor: action.player.accentColor,
-        tokenShape: action.player.tokenShape,
+        name: claim.name,
+        accentColor: claim.accentColor,
+        tokenShape: claim.tokenShape,
         avatarDataUrl: action.player.avatarDataUrl,
         cash: state.houseRules.startingCash,
         position: 0,
@@ -498,6 +520,10 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
         isBot: action.player.isBot ?? false,
         botDifficulty: action.player.botDifficulty,
       };
+      // Ensure strictly one host in the lobby
+      if (state.players.some((pl) => pl.isHost)) {
+        p.isHost = false;
+      }
       state.players.push(p);
       state.turnOrder.push(p.id);
       bumpVersion(state);
@@ -508,9 +534,32 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
     case 'UPDATE_PROFILE': {
       const p = getPlayerById(state, action.playerId);
       if (!p) return fail(inputState, 'Player not found.');
-      if (action.name !== undefined) p.name = action.name.trim().slice(0, 20) || p.name;
-      if (action.accentColor) p.accentColor = action.accentColor;
-      if (action.tokenShape) p.tokenShape = action.tokenShape;
+      const taken = getTakenLobbyClaims(state.players, p.id);
+
+      if (action.name !== undefined) {
+        const cleaned = normalizeLobbyName(action.name);
+        if (cleaned) {
+          const owner = taken.names.get(cleaned.toLowerCase());
+          if (owner) {
+            return fail(inputState, `Name "${cleaned}" is already taken by ${owner}.`);
+          }
+          p.name = cleaned;
+        }
+      }
+      if (action.accentColor) {
+        const owner = taken.colors.get(action.accentColor.toLowerCase());
+        if (owner) {
+          return fail(inputState, `That color is already taken by ${owner}.`);
+        }
+        p.accentColor = action.accentColor;
+      }
+      if (action.tokenShape) {
+        const owner = taken.tokens.get(action.tokenShape);
+        if (owner) {
+          return fail(inputState, `That 3D piece is already taken by ${owner}.`);
+        }
+        p.tokenShape = action.tokenShape;
+      }
       if (action.avatarDataUrl !== undefined) p.avatarDataUrl = action.avatarDataUrl;
       bumpVersion(state);
       return { state, events };
@@ -537,12 +586,12 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       }
       state.houseRules = { ...state.houseRules, ...action.rules };
       if (action.rules.startingCash !== undefined) {
-        const cash = Math.max(1000, Math.min(5000, action.rules.startingCash));
+        const cash = Math.max(100000, Math.min(500000, action.rules.startingCash));
         state.houseRules.startingCash = cash;
         for (const p of state.players) p.cash = cash;
       }
       if (action.rules.paydaySalary !== undefined) {
-        state.houseRules.paydaySalary = Math.max(100, Math.min(500, action.rules.paydaySalary));
+        state.houseRules.paydaySalary = Math.max(10000, Math.min(50000, action.rules.paydaySalary));
       }
       bumpVersion(state);
       return { state, events };
@@ -600,6 +649,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       state.hasRolledThisTurn = true;
       state.pendingRoll = null;
       state.pendingBuySpaceIndex = null;
+      state.pendingCasinoPlayerId = null;
       events.push({
         type: 'DICE_ROLLED',
         die1: d1,
@@ -620,8 +670,8 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
           if (active.auditTurns >= 3) {
             active.inTaxAudit = false;
             active.auditTurns = 0;
-            pushLog(state, `${active.name} completed 3 turns in Jail and paid $50 bail.`, 'warn', active.accentColor);
-            chargePlayer(state, active, 50, null, 'Jail bail', events, true);
+            pushLog(state, `${active.name} completed 3 turns in Jail and paid ${formatINR(5000)} bail.`, 'warn', active.accentColor);
+            chargePlayer(state, active, 5000, null, 'Jail bail', events, true);
             if (state.debt !== null) {
               bumpVersion(state);
               return { state, events };
@@ -690,14 +740,14 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       if (!space || space.ownerId !== null || space.price <= 0) {
         return fail(inputState, 'Brand is not for sale.');
       }
-      if (active.cash < space.price) return fail(inputState, `Need $${space.price} to buy ${space.name}.`);
+      if (active.cash < space.price) return fail(inputState, `Need ${formatINR(space.price)} to buy ${space.name}.`);
 
       active.cash -= space.price;
       space.ownerId = active.id;
       state.pendingBuySpaceIndex = null;
       events.push({ type: 'SPACE_BOUGHT', spaceIndex: space.index, playerId: active.id, color: active.accentColor });
       events.push({ type: 'CASH_CHANGE', playerId: active.id, delta: -space.price });
-      pushLog(state, `${active.name} bought ${space.name} for $${space.price}.`, 'buy', active.accentColor);
+      pushLog(state, `${active.name} bought ${space.name} for ${formatINR(space.price)}.`, 'buy', active.accentColor);
       bumpVersion(state);
       return { state, events };
     }
@@ -730,7 +780,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
         events.push({ type: 'AUCTION_SPOTLIGHT', spaceIndex: idx });
         pushLog(
           state,
-          `${active.name} passed on ${space.name} — 15s Auction started (from $${startingBid})!`,
+          `${active.name} passed on ${space.name} — 15s Auction started (from ${formatINR(startingBid)})!`,
           'warn',
           active.accentColor
         );
@@ -750,10 +800,10 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       const amount = Math.floor(action.amount);
       const minRequired =
         state.activeAuction.highestBid > 0
-          ? state.activeAuction.highestBid + 10
-          : state.activeAuction.startingBid ?? 10;
+          ? state.activeAuction.highestBid + 1000
+          : state.activeAuction.startingBid ?? 1000;
       if (amount < minRequired) {
-        return fail(inputState, `Bid must be at least $${minRequired}.`);
+        return fail(inputState, `Bid must be at least ${formatINR(minRequired)}.`);
       }
       if (bidder.cash < amount) return fail(inputState, 'Insufficient cash for that bid.');
 
@@ -771,7 +821,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       }
       pushLog(
         state,
-        `${bidder.name} bid $${amount} for ${state.spaces[state.activeAuction.spaceIndex].name}.`,
+        `${bidder.name} bid ${formatINR(amount)} for ${state.spaces[state.activeAuction.spaceIndex].name}.`,
         'money',
         bidder.accentColor
       );
@@ -821,7 +871,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
           events.push({ type: 'CASH_CHANGE', playerId: winner.id, delta: -auction.highestBid });
           pushLog(
             state,
-            `${winner.name} won ${space.name} at auction for $${auction.highestBid}!`,
+            `${winner.name} won ${space.name} at auction for ${formatINR(auction.highestBid)}!`,
             'buy',
             winner.accentColor
           );
@@ -865,7 +915,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       events.push({ type: 'CASH_CHANGE', playerId: player.id, delta: refund });
       pushLog(
         state,
-        `${player.name} sold an upgrade on ${space.name} for $${refund}.`,
+        `${player.name} sold an upgrade on ${space.name} for ${formatINR(refund)}.`,
         'money',
         player.accentColor
       );
@@ -884,7 +934,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       events.push({ type: 'CASH_CHANGE', playerId: player.id, delta: space.mortgageValue });
       pushLog(
         state,
-        `${player.name} mortgaged ${space.name} for $${space.mortgageValue}.`,
+        `${player.name} mortgaged ${space.name} for ${formatINR(space.mortgageValue)}.`,
         'money',
         player.accentColor
       );
@@ -904,7 +954,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       events.push({ type: 'CASH_CHANGE', playerId: player.id, delta: -cost });
       pushLog(
         state,
-        `${player.name} unmortgaged ${space.name} for $${cost}.`,
+        `${player.name} unmortgaged ${space.name} for ${formatINR(cost)}.`,
         'buy',
         player.accentColor
       );
@@ -915,16 +965,16 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
     case 'PAY_AUDIT_FINE': {
       const player = getPlayerById(state, action.playerId);
       if (!player || !player.inTaxAudit) return fail(inputState, 'Not in Jail.');
-      if (player.cash < 50) return fail(inputState, 'Need $50 bail to leave Jail.');
-      player.cash -= 50;
+      if (player.cash < 5000) return fail(inputState, `Need ${formatINR(5000)} bail to leave Jail.`);
+      player.cash -= 5000;
       player.inTaxAudit = false;
       player.auditTurns = 0;
       if (state.houseRules.cashbackJackpot) {
-        state.cashbackPot += 50;
-        events.push({ type: 'TAX_POOLED', amount: 50 });
+        state.cashbackPot += 5000;
+        events.push({ type: 'TAX_POOLED', amount: 5000 });
       }
-      events.push({ type: 'CASH_CHANGE', playerId: player.id, delta: -50 });
-      pushLog(state, `${player.name} paid $50 bail to leave Jail.`, 'money', player.accentColor);
+      events.push({ type: 'CASH_CHANGE', playerId: player.id, delta: -5000 });
+      pushLog(state, `${player.name} paid ${formatINR(5000)} bail to leave Jail.`, 'money', player.accentColor);
       bumpVersion(state);
       return { state, events };
     }
@@ -1035,7 +1085,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       const debtor = getPlayerById(state, state.debt.debtorId);
       if (!debtor || debtor.id !== action.playerId) return fail(inputState, 'Not your debt.');
       if (debtor.cash < state.debt.amount) {
-        return fail(inputState, `Still short $${state.debt.amount - debtor.cash}.`);
+        return fail(inputState, `Still short ${formatINR(state.debt.amount - debtor.cash)}.`);
       }
 
       const d = state.debt;
@@ -1053,7 +1103,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       }
       state.debt = null;
       state.phase = 'action';
-      pushLog(state, `${debtor.name} settled debt of $${d.amount}.`, 'money', debtor.accentColor);
+      pushLog(state, `${debtor.name} settled debt of ${formatINR(d.amount)}.`, 'money', debtor.accentColor);
       bumpVersion(state);
       return { state, events };
     }
@@ -1084,6 +1134,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       player.bankrupt = true;
       state.debt = null;
       state.pendingBuySpaceIndex = null;
+      state.pendingCasinoPlayerId = null;
       events.push({ type: 'PLAYER_BANKRUPT', playerId: player.id });
       pushLog(state, `${player.name} declared bankruptcy.`, 'warn', player.accentColor);
 
@@ -1105,6 +1156,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
         return gameReducer(state, { type: 'DECLINE_PROPERTY', playerId: active.id, now: action.now });
       }
       state.pendingBuySpaceIndex = null;
+      state.pendingCasinoPlayerId = null;
       state.activeCard = null;
 
       if (state.canRollAgain && !active.inTaxAudit && !active.bankrupt) {
@@ -1138,6 +1190,72 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       if (!p) return { state: inputState, events };
       p.connectionStatus = action.status;
       if (action.peerId !== undefined) p.peerId = action.peerId;
+      bumpVersion(state);
+      return { state, events };
+    }
+
+    case 'PLAY_CASINO': {
+      const player = getPlayerById(state, action.playerId);
+      if (!player || player.bankrupt) return fail(inputState, 'Invalid player.');
+      if (state.pendingCasinoPlayerId !== action.playerId) {
+        return fail(inputState, 'Not your Casino turn.');
+      }
+      const uniquePicks = Array.from(
+        new Set(action.chosenNumbers.filter((n) => Number.isInteger(n) && n >= 1 && n <= 6))
+      ).sort((a, b) => a - b);
+      if (uniquePicks.length < 1 || uniquePicks.length > 3) {
+        return fail(inputState, 'Pick 1, 2, or 3 numbers from 1 to 6.');
+      }
+      const bet = Math.floor(action.bet);
+      if (bet < 100) return fail(inputState, `Minimum Casino bet is ${formatINR(100)}.`);
+      if (bet > player.cash) return fail(inputState, 'Not enough cash for that wager.');
+
+      const rolledDie = Math.max(1, Math.min(6, Math.round(action.rolledDie)));
+      const won = uniquePicks.includes(rolledDie);
+      const payout = won ? calculateCasinoPayout(bet, uniquePicks.length) : 0;
+      const netDelta = won ? payout - bet : -bet;
+
+      player.cash += netDelta;
+      if (!won && state.houseRules.cashbackJackpot) {
+        state.cashbackPot += bet;
+        events.push({ type: 'TAX_POOLED', amount: bet });
+      }
+
+      state.pendingCasinoPlayerId = null;
+      state.lastCasinoResult = {
+        playerId: player.id,
+        playerName: player.name,
+        chosenNumbers: uniquePicks,
+        bet,
+        rolledDie,
+        won,
+        payout,
+        netDelta,
+        timestamp: action.now ?? Date.now(),
+      };
+      events.push({ type: 'CASH_CHANGE', playerId: player.id, delta: netDelta });
+      events.push({ type: 'CASINO_RESOLVED', playerId: player.id, rolledDie, won, netDelta });
+      pushLog(
+        state,
+        won
+          ? `Casino WIN! ${player.name} rolled ${rolledDie} (picked ${uniquePicks.join(', ')}) and won ${formatINR(netDelta)} profit!`
+          : `Casino miss: ${player.name} rolled ${rolledDie} (picked ${uniquePicks.join(', ')}) and lost ${formatINR(bet)}.`,
+        won ? 'buy' : 'warn',
+        player.accentColor
+      );
+      bumpVersion(state);
+      return { state, events };
+    }
+
+    case 'SKIP_CASINO': {
+      if (state.pendingCasinoPlayerId !== action.playerId) {
+        return { state: inputState, events };
+      }
+      const player = getPlayerById(state, action.playerId);
+      state.pendingCasinoPlayerId = null;
+      if (player) {
+        pushLog(state, `${player.name} walked past the Casino tables.`, 'neutral', player.accentColor);
+      }
       bumpVersion(state);
       return { state, events };
     }

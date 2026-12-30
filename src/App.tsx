@@ -17,6 +17,7 @@ import { BoardStageCanvas } from './components/BoardStageCanvas';
 import { BottomDock } from './components/BottomDock';
 import { BrandLogo } from './components/BrandLogo';
 import { CardModal } from './components/CardModal';
+import { CasinoModal } from './components/CasinoModal';
 import { DeedModal } from './components/DeedModal';
 import { LobbyModal } from './components/LobbyModal';
 import { RosterTradeDrawer } from './components/RosterTradeDrawer';
@@ -57,7 +58,10 @@ import type {
   TradeOffer,
 } from './game/types';
 import { soundEngine } from './services/audio';
-import { P2PRoomClient } from './services/p2p';
+import {
+  P2PRoomClient,
+  type P2PConnectionStatus,
+} from './services/p2p';
 import {
   exportGameJson,
   getRoomIdFromHash,
@@ -100,6 +104,9 @@ function playEventSounds(events: GameEvent[]) {
         break;
       case 'CASH_CHANGE':
         soundEngine.playCash(ev.delta >= 0);
+        break;
+      case 'CASINO_RESOLVED':
+        soundEngine.playCash(ev.won);
         break;
       case 'CARD_DRAWN':
         soundEngine.playCard();
@@ -148,6 +155,8 @@ export default function App() {
   const [profile, setProfile] = useState<LocalProfile>(initialProfile);
   const [roomSlug, setRoomSlug] = useState<string>(initialRoomSlug);
   const [inP2PRoom, setInP2PRoom] = useState(false);
+  const [p2pStatus, setP2pStatus] = useState<P2PConnectionStatus>('idle');
+  const [p2pPeerCount, setP2pPeerCount] = useState(0);
   const [gameState, setGameState] = useState<GameState>(() =>
     buildInitialState(initialProfile, initialRoomSlug, isAutoStart)
   );
@@ -403,12 +412,33 @@ export default function App() {
     );
   }, [gameState.phase, gameState.pendingTrades, actingPlayerId]);
 
+  const reconcileOwnProfileFromState = useCallback((state: GameState) => {
+    const me = state.players.find((p) => p.id === profileRef.current.id);
+    if (!me) return;
+    const cur = profileRef.current;
+    if (
+      me.name !== cur.name ||
+      me.accentColor !== cur.accentColor ||
+      me.tokenShape !== cur.tokenShape
+    ) {
+      const updated: LocalProfile = {
+        ...cur,
+        name: me.name,
+        accentColor: me.accentColor,
+        tokenShape: me.tokenShape,
+      };
+      profileRef.current = updated;
+      setProfile(updated);
+      saveLocalProfile(updated);
+      p2pRef.current?.updateProfile(updated);
+      showToast('Some choices were already taken — assigned free ones.');
+    }
+  }, [showToast]);
+
   const handleUpdateProfile = useCallback(
     (next: LocalProfile) => {
-      setProfile(next);
-      saveLocalProfile(next);
       if (inP2PRoom && stateRef.current.phase === 'lobby') {
-        applyAction(
+        const ok = applyAction(
           {
             type: 'UPDATE_PROFILE',
             playerId: next.id,
@@ -419,7 +449,13 @@ export default function App() {
           },
           true
         );
+        if (!ok) return false;
       }
+      profileRef.current = next;
+      setProfile(next);
+      saveLocalProfile(next);
+      p2pRef.current?.updateProfile(next);
+      return true;
     },
     [inP2PRoom, applyAction]
   );
@@ -431,6 +467,8 @@ export default function App() {
       p2pRef.current = null;
     }
     setInP2PRoom(false);
+    setP2pStatus('idle');
+    setP2pPeerCount(0);
     setDiceStatusLabel(null);
     const freshSlug = generateRoomSlug();
     setRoomSlug(freshSlug);
@@ -457,31 +495,53 @@ export default function App() {
 
       const client = new P2PRoomClient(slug, profileRef.current, {
         onAction: (action) => {
-          applyAction(action, false);
+          const prevCount = stateRef.current.players.length;
+          const ok = applyAction(action, false);
+          if (ok && stateRef.current.phase === 'lobby') {
+            reconcileOwnProfileFromState(stateRef.current);
+            if (action.type === 'JOIN_LOBBY' && stateRef.current.players.length > prevCount) {
+              showToast(`${action.player.name} joined the lobby.`);
+            }
+          }
         },
         onSyncState: (synced) => {
+          const prevCount = stateRef.current.players.length;
           stateRef.current = synced;
           setGameState(synced);
-          saveGameSnapshot(synced);
-          showToast(`Synced room state (v${synced.stateVersion}).`);
+          reconcileOwnProfileFromState(synced);
+          if (synced.phase !== 'lobby') {
+            saveGameSnapshot(synced);
+            showToast(`Synced live match (v${synced.stateVersion}).`);
+          } else if (synced.players.length > prevCount) {
+            showToast(`Lobby synced — ${synced.players.length} players in room.`);
+          }
         },
         onGetCurrentState: () => stateRef.current,
         onPeerJoin: () => {
-          showToast('A player joined the room.');
+          showToast('Connected to a peer in the room.');
         },
         onPeerLeave: (peerId) => {
           const loser = stateRef.current.players.find((p) => p.peerId === peerId);
           if (loser) {
-            applyAction(
-              {
-                type: 'SET_PEER_STATUS',
-                playerId: loser.id,
-                status: 'reconnecting',
-                peerId,
-              },
-              false
-            );
+            if (stateRef.current.phase === 'lobby') {
+              applyAction({ type: 'LEAVE_LOBBY', playerId: loser.id }, false);
+              showToast(`${loser.name} left the lobby.`);
+            } else {
+              applyAction(
+                {
+                  type: 'SET_PEER_STATUS',
+                  playerId: loser.id,
+                  status: 'reconnecting',
+                  peerId,
+                },
+                false
+              );
+            }
           }
+        },
+        onStatusChange: (status, count) => {
+          setP2pStatus(status);
+          setP2pPeerCount(count);
         },
         onDicePhase: (label) => setDiceStatusLabel(label),
         onError: (msg) => showToast(`P2P: ${msg}`),
@@ -791,6 +851,9 @@ export default function App() {
           profile={profile}
           roomState={gameState}
           inP2PRoom={inP2PRoom}
+          p2pStatus={p2pStatus}
+          p2pPeerCount={p2pPeerCount}
+          invitedSlug={initialHashRoom}
           roomSlug={roomSlug}
           onUpdateProfile={handleUpdateProfile}
           onCreateOrJoinP2P={(slug) => void handleJoinP2P(slug)}
@@ -847,7 +910,7 @@ export default function App() {
 
               {gameState.houseRules.cashbackJackpot && (
                 <span className="hidden sm:inline font-mono tabular-nums text-[#86EFAC] whitespace-nowrap">
-                  Pot {formatMoney(gameState.cashbackPot)}
+                  Casino Pot {formatMoney(gameState.cashbackPot)}
                 </span>
               )}
 
@@ -957,9 +1020,9 @@ export default function App() {
                       </span>
                       <span
                         className={`font-mono text-[11px] font-bold tabular-nums ${
-                          summary.netForRecipient > 30
+                          summary.netForRecipient > 3000
                             ? 'text-[#86EFAC]'
-                            : summary.netForRecipient < -30
+                            : summary.netForRecipient < -3000
                               ? 'text-[#FCA5A5]'
                               : 'text-[#D4A14A]'
                         }`}
@@ -1006,7 +1069,7 @@ export default function App() {
                           ) : null;
                         })}
                         {trade.offerWaivers > 0 && (
-                          <div>{trade.offerWaivers}× Jail Pass ($50 est.)</div>
+                          <div>{trade.offerWaivers}× Jail Pass ({formatMoney(5000)} est.)</div>
                         )}
                       </div>
                       <div className="bg-[#1C212B] rounded-lg p-2.5 border border-[#2D333D] space-y-1">
@@ -1034,7 +1097,7 @@ export default function App() {
                           ) : null;
                         })}
                         {trade.requestWaivers > 0 && (
-                          <div>{trade.requestWaivers}× Jail Pass ($50 est.)</div>
+                          <div>{trade.requestWaivers}× Jail Pass ({formatMoney(5000)} est.)</div>
                         )}
                       </div>
                     </div>
@@ -1231,6 +1294,51 @@ export default function App() {
           }
         />
       )}
+
+      {/* Interactive Casino Dice Mini-Game */}
+      {gameState.pendingCasinoPlayerId && !gameState.activeCard && (() => {
+        const casinoPlayer = gameState.players.find(
+          (p) => p.id === gameState.pendingCasinoPlayerId
+        );
+        if (!casinoPlayer || casinoPlayer.bankrupt) return null;
+        const canActCasino =
+          !casinoPlayer.isBot &&
+          (gameState.mode === 'local' || casinoPlayer.id === profile.id);
+        return (
+          <CasinoModal
+            key={`${casinoPlayer.id}-${gameState.turnNumber}`}
+            player={casinoPlayer}
+            canAct={canActCasino}
+            onPlay={(chosenNumbers, bet, rolledDie) => {
+              const ok = applyAction(
+                {
+                  type: 'PLAY_CASINO',
+                  playerId: casinoPlayer.id,
+                  chosenNumbers,
+                  bet,
+                  rolledDie,
+                  now: Date.now(),
+                },
+                gameState.mode === 'p2p'
+              );
+              if (ok) {
+                const won = chosenNumbers.includes(rolledDie);
+                showToast(
+                  won
+                    ? `Casino WIN! Rolled ${rolledDie} — lucky hit!`
+                    : `Casino miss: rolled ${rolledDie}.`
+                );
+              }
+            }}
+            onSkip={() =>
+              applyAction(
+                { type: 'SKIP_CASINO', playerId: casinoPlayer.id },
+                gameState.mode === 'p2p'
+              )
+            }
+          />
+        );
+      })()}
 
       {/* 2D Title Deed Inspector Modal */}
       {selectedSpaceIndex !== null && (

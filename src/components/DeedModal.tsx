@@ -10,6 +10,7 @@ import {
 } from '../game/rules';
 import type { GameState } from '../game/types';
 import { BrandLogo } from './BrandLogo';
+import { SpecialTileArt } from './SpecialTileArt';
 
 interface DeedModalProps {
   state: GameState;
@@ -51,7 +52,7 @@ export function DeedModal({
       aria-label={`${space.name} title deed`}
     >
       <div
-        className="w-full max-w-[360px] rounded-xl bg-[#F4F1EA] text-[#181B22] border border-[#262A32] shadow-2xl overflow-hidden"
+        className="w-full max-w-[392px] rounded-xl bg-[#F4F1EA] text-[#181B22] border border-[#262A32] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div
@@ -59,13 +60,17 @@ export function DeedModal({
           style={{ backgroundColor: space.color }}
         >
           <div className="flex items-center gap-3 min-w-0">
-            {space.price > 0 && (
+            {space.price > 0 ? (
               <div className="p-1 rounded-lg bg-white/95 shadow-sm shrink-0">
                 <BrandLogo spaceIndex={space.index} size={36} alt={space.name} />
               </div>
+            ) : (
+              <div className="p-1 rounded-lg bg-white/95 shadow-sm shrink-0">
+                <SpecialTileArt kind={space.kind} spaceIndex={space.index} size={38} />
+              </div>
             )}
             <div className="min-w-0">
-              <div className="text-[11px] font-mono opacity-85 uppercase tracking-wider truncate">
+              <div className="text-[10px] font-mono opacity-90 uppercase tracking-wider whitespace-nowrap">
                 {space.category} · Space #{space.index}
               </div>
               <h2 className="font-display font-extrabold text-xl leading-tight mt-0.5 truncate">
@@ -176,17 +181,15 @@ export function DeedModal({
               {space.kind === 'payday' &&
                 `Collect ${formatMoney(state.houseRules.paydaySalary)} every time you pass Payday${state.houseRules.doublePaydayExact ? ' (2× on exact landing).' : '.'}`}
               {space.kind === 'audit' &&
-                'Just visiting unless sent here by Go to Jail, 3 consecutive doubles, or a card. Exit with doubles, $50 bail, or a Jail Pass card.'}
+                `Just visiting unless sent here by Go to Jail, 3 consecutive doubles, or a card. Exit with doubles, ${formatMoney(5000)} bail, or a Jail Pass card.`}
               {space.kind === 'cashback' &&
-                (state.houseRules.cashbackJackpot
-                  ? `Taxes and fines pool here. Current jackpot: ${formatMoney(state.cashbackPot)}.`
-                  : 'Free rest lounge while Cashback Jackpot house rule is disabled.')}
+                `Try your luck at the Casino! Pick 1–3 lucky numbers (1–6) and roll 1 die (1 pick: 5×, 2 picks: 2.5×, 3 picks: 1.5×).${state.houseRules.cashbackJackpot ? ` Plus, taxes & fines pool here — current jackpot: ${formatMoney(state.cashbackPot)}.` : ''}`}
               {space.kind === 'go_to_audit' &&
-                'Move directly to Jail (#10). Do not collect Payday salary.'}
+                'Busted! Move directly to Jail (#10). Do not collect Payday salary.'}
               {space.kind === 'tax' &&
-                `Pay ${formatMoney(space.taxAmount ?? 100)} to the bank${state.houseRules.cashbackJackpot ? ' (pooled into Cashback Lounge).' : '.'}`}
+                `Pay ${formatMoney(space.taxAmount ?? 10000)} to the bank${state.houseRules.cashbackJackpot ? ' (pooled into the Casino jackpot).' : '.'}`}
               {space.kind === 'market_news' && 'Draw the top card from the Market News deck.'}
-              {space.kind === 'bank_statement' && 'Draw the top card from the Bank Statement deck.'}
+              {space.kind === 'bank_statement' && 'Ping! Draw the top card from the SMS Alert! deck.'}
             </p>
           )}
 

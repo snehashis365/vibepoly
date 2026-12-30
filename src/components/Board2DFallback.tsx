@@ -1,5 +1,7 @@
+import { formatCompactINR } from '../game/currency';
 import type { GameState, SpaceState } from '../game/types';
 import { BrandLogo } from './BrandLogo';
+import { SpecialTileArt } from './SpecialTileArt';
 
 interface Board2DFallbackProps {
   state: GameState;
@@ -46,7 +48,7 @@ function Tile2D({
             ? 'border-[#111827]'
             : 'border-[#C9C2B3]'
       } ${space.mortgaged ? 'opacity-55' : ''}`}
-      title={`${space.name}${space.price ? ` ($${space.price})` : ''}`}
+      title={`${space.name}${space.price ? ` (${formatCompactINR(space.price)})` : ''}`}
     >
       {space.kind === 'property' ? (
         <div
@@ -61,7 +63,11 @@ function Tile2D({
       )}
 
       <div className="flex flex-col items-center justify-center gap-0.5 w-full my-auto min-w-0 text-center">
-        {space.price > 0 && <BrandLogo spaceIndex={space.index} size={22} />}
+        {space.price > 0 ? (
+          <BrandLogo spaceIndex={space.index} size={22} />
+        ) : (
+          <SpecialTileArt kind={space.kind} spaceIndex={space.index} size={24} />
+        )}
         <div
           className={`leading-tight font-bold font-display max-w-full ${
             space.price > 0
@@ -74,7 +80,7 @@ function Tile2D({
       </div>
 
       {occupants.length > 0 && (
-        <div className="flex flex-wrap justify-center gap-0.5 mb-0.5">
+        <div className="flex flex-wrap justify-center items-center gap-[1px] max-w-full overflow-hidden">
           {occupants.map((p) => {
             const isActive =
               state.phase !== 'lobby' &&
@@ -92,9 +98,9 @@ function Tile2D({
             return (
               <span
                 key={p.id}
-                className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[7.5px] font-black leading-none border-2 shadow-sm shrink-0 ${
+                className={`inline-flex items-center justify-center w-3 h-3 rounded-full text-[6.5px] font-black leading-none border shadow-sm shrink-0 ${
                   isActive
-                    ? 'border-[#FFFFFF] ring-2 ring-[#FFD600] scale-110 z-10'
+                    ? 'border-[#FFFFFF] ring-1 ring-[#FFD600] z-10'
                     : 'border-[#FFFFFF]'
                 }`}
                 style={{ backgroundColor: p.accentColor, color: ink }}
@@ -109,7 +115,11 @@ function Tile2D({
 
       <div className="flex items-center justify-between gap-0.5 w-full mt-auto">
         <span className="text-[7.5px] font-mono tabular-nums text-[#475569] leading-none">
-          {space.price > 0 ? `$${space.price}` : space.taxAmount ? `-$${space.taxAmount}` : ''}
+          {space.price > 0
+            ? formatCompactINR(space.price)
+            : space.taxAmount
+              ? `-${formatCompactINR(space.taxAmount)}`
+              : ''}
         </span>
         {space.level > 0 && (
           <span
@@ -161,7 +171,7 @@ export function Board2DFallback({
                 VIBEPOLY
               </div>
               <div className="font-mono text-[10px] text-[#FEF08A] tracking-wider font-bold">
-                2D COMPACT VIEW
+                INDIA EDITION · ₹
               </div>
             </div>
             {state.lastDice && (
@@ -178,7 +188,7 @@ export function Board2DFallback({
             )}
             {state.houseRules.cashbackJackpot && (
               <div className="mt-3 text-xs font-mono text-[#246B44] font-semibold tabular-nums">
-                Cashback Pot: ${state.cashbackPot}
+                Casino Pot: {formatCompactINR(state.cashbackPot)}
               </div>
             )}
           </div>
