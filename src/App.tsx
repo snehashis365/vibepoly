@@ -1017,6 +1017,11 @@ export default function App() {
             setGameState(synced);
             reconcileOwnProfileFromState(synced);
             if (synced.phase !== 'lobby') {
+              if (!baseStateRef.current || (wasLive && prevHash !== nextHash)) {
+                baseStateRef.current = synced;
+                baseHashRef.current = nextHash || (await computeStateHash(synced));
+                actionLogRef.current = [];
+              }
               saveGameSnapshot(synced);
               if (wasLive && prevHash !== nextHash && fromPeerId === 'majority') {
                 showToast(`Local state did not match the room — reverted to v${synced.stateVersion}`);
