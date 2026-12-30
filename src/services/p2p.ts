@@ -1,4 +1,4 @@
-import { joinRoom, type Room } from 'trystero';
+import { getRelaySockets, joinRoom, type Room } from 'trystero';
 import { deriveDiceFromSecrets, generateHexSecret, sha256Hex } from '../game/rng';
 import { mergeLobbyStates } from '../game/rules';
 import { isValidSoundboardClipId, SOUNDBOARD_COOLDOWN_MS } from '../game/soundboardData';
@@ -185,6 +185,14 @@ export class P2PRoomClient {
 
     this.unsubscribers.push(
       room.onError((err) => {
+        const sockets = Object.values(getRelaySockets());
+        const hasLiveRelay = sockets.some(
+          (ws) => ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)
+        );
+        if (this.getConnectedPeerCount() > 0 || hasLiveRelay) {
+          this.emitStatus();
+          return;
+        }
         this.emitStatus('error');
         this.callbacks.onError?.(err.message);
       }),
