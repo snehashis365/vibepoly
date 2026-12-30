@@ -46,8 +46,11 @@ interface LobbyModalProps {
   p2pPeerCount: number;
   invitedSlug: string | null;
   roomSlug: string;
+  p2pSearchState: { status: 'searching' | 'not_found'; slug: string } | null;
+  onClearP2PSearch: () => void;
   onUpdateProfile: (next: LocalProfile) => boolean;
-  onCreateOrJoinP2P: (slug: string) => void;
+  onCreateP2P: (slug: string) => void;
+  onJoinP2P: (slug: string) => void;
   onLeaveP2P: () => void;
   onAddBotP2P: (difficulty: BotDifficulty) => void;
   onRemovePlayerP2P: (playerId: string) => void;
@@ -67,8 +70,11 @@ export function LobbyModal({
   p2pPeerCount,
   invitedSlug,
   roomSlug,
+  p2pSearchState,
+  onClearP2PSearch,
   onUpdateProfile,
-  onCreateOrJoinP2P,
+  onCreateP2P,
+  onJoinP2P,
   onLeaveP2P,
   onAddBotP2P,
   onRemovePlayerP2P,
@@ -495,24 +501,62 @@ export function LobbyModal({
                 <p className="text-xs text-[#9DA5B4]">
                   Enter a shared room code to join friends directly over WebRTC—or use the generated code and share the invite link once inside.
                 </p>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <input
                     type="text"
                     value={slugInput}
                     aria-label="Room ID"
-                    onChange={(e) => setSlugInput(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
+                    onChange={(e) => {
+                      onClearP2PSearch();
+                      setSlugInput(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''));
+                    }}
                     placeholder="room-code"
-                    className="flex-1 bg-[#151920] border border-[#2D333D] rounded-lg px-3 py-2 text-xs font-mono text-[#F2F4F7] focus:outline-none focus:border-[#D4A14A]"
+                    className="flex-1 min-w-[140px] bg-[#151920] border border-[#2D333D] rounded-lg px-3 py-2 text-xs font-mono text-[#F2F4F7] focus:outline-none focus:border-[#D4A14A]"
                   />
                   <button
                     type="button"
-                    onClick={() => onCreateOrJoinP2P(slugInput || roomSlug)}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] cursor-pointer whitespace-nowrap"
+                    disabled={p2pSearchState?.status === 'searching'}
+                    onClick={() => onCreateP2P(slugInput || roomSlug)}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Create</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={p2pSearchState?.status === 'searching'}
+                    onClick={() => onJoinP2P(slugInput || roomSlug)}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-[#262C38] text-[#F2F4F7] border border-[#3B4354] hover:border-[#D4A14A] disabled:opacity-50 cursor-pointer whitespace-nowrap"
                   >
                     <Users className="w-3.5 h-3.5" />
-                    <span>{invitedSlug ? 'Join Room' : 'Enter Room'}</span>
+                    <span>
+                      {p2pSearchState?.status === 'searching' ? 'Searching…' : 'Join'}
+                    </span>
                   </button>
                 </div>
+                {p2pSearchState?.status === 'not_found' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#2A2015] border border-[#D4A14A]/50 px-3 py-2 text-xs text-[#FDE68A]">
+                    <span>
+                      No lobby found for <strong className="font-mono">#{p2pSearchState.slug}</strong>. Create it instead?
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onCreateP2P(p2pSearchState.slug)}
+                        className="px-2.5 py-1 rounded bg-[#D4A14A] text-[#16191F] font-bold hover:bg-[#E0B15E] cursor-pointer"
+                      >
+                        Create Lobby
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onClearP2PSearch}
+                        className="px-2 py-1 rounded bg-[#151920] text-[#9DA5B4] hover:text-[#F2F4F7] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <p className="text-[10px] text-[#7E8796]">
                   Names, colors, and 3D pieces lock automatically once claimed by another player in the room.
                 </p>
@@ -991,14 +1035,28 @@ export function LobbyModal({
           </span>
           {!inP2PRoom ? (
             activeTab === 'p2p' ? (
-              <button
-                type="button"
-                onClick={() => onCreateOrJoinP2P(slugInput || roomSlug)}
-                className="w-full md:w-auto min-h-[44px] md:min-h-0 flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg text-sm font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] transition-colors cursor-pointer"
-              >
-                <Users className="w-4 h-4" />
-                <span>{invitedSlug ? 'Join Private Room' : 'Enter Private Room'}</span>
-              </button>
+              <div className="flex w-full md:w-auto gap-2">
+                <button
+                  type="button"
+                  disabled={p2pSearchState?.status === 'searching'}
+                  onClick={() => onCreateP2P(slugInput || roomSlug)}
+                  className="flex-1 md:flex-initial min-h-[44px] md:min-h-0 flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create Room</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={p2pSearchState?.status === 'searching'}
+                  onClick={() => onJoinP2P(slugInput || roomSlug)}
+                  className="flex-1 md:flex-initial min-h-[44px] md:min-h-0 flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold bg-[#262C38] text-[#F2F4F7] border border-[#3B4354] hover:border-[#D4A14A] disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <Users className="w-4 h-4" />
+                  <span>
+                    {p2pSearchState?.status === 'searching' ? 'Searching…' : 'Join Room'}
+                  </span>
+                </button>
+              </div>
             ) : (
               <button
                 type="button"

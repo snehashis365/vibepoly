@@ -1358,3 +1358,67 @@ test('mergeLobbyStates preserves existing host when a joiner has smaller ID or h
   assert.equal(afterLeave.players[0].id, 'p-aaa');
   assert.equal(afterLeave.players[0].isHost, true);
 });
+
+test('LEAVE_LOBBY by host removes host bots, promotes next human in join order, and former host rejoins as non-host', () => {
+  let state = createInitialGameState('bot-host-room', 'p2p', RULES_PRESETS.classic);
+  state = gameReducer(state, {
+    type: 'JOIN_LOBBY',
+    player: {
+      id: 'p-host',
+      peerId: 'peer-host',
+      name: 'Host',
+      accentColor: PLAYER_ACCENT_COLORS[0],
+      tokenShape: 'sports_car',
+      avatarDataUrl: null,
+      isHost: true,
+    },
+  }).state;
+  state = gameReducer(state, {
+    type: 'JOIN_LOBBY',
+    player: {
+      id: 'bot-1',
+      peerId: null,
+      name: 'Bot 1',
+      accentColor: PLAYER_ACCENT_COLORS[1],
+      tokenShape: TOKEN_OPTIONS[1].id,
+      avatarDataUrl: null,
+      isHost: false,
+      isBot: true,
+      botDifficulty: 'medium',
+    },
+  }).state;
+  state = gameReducer(state, {
+    type: 'JOIN_LOBBY',
+    player: {
+      id: 'p-human2',
+      peerId: 'peer-2',
+      name: 'Sam',
+      accentColor: PLAYER_ACCENT_COLORS[2],
+      tokenShape: TOKEN_OPTIONS[2].id,
+      avatarDataUrl: null,
+      isHost: false,
+    },
+  }).state;
+
+  const afterHostLeave = gameReducer(state, { type: 'LEAVE_LOBBY', playerId: 'p-host' }).state;
+  assert.equal(afterHostLeave.players.length, 1);
+  assert.equal(afterHostLeave.players[0].id, 'p-human2');
+  assert.equal(afterHostLeave.players[0].isHost, true);
+
+  // Former host rejoins later and must NOT reclaim host
+  const afterRejoin = gameReducer(afterHostLeave, {
+    type: 'JOIN_LOBBY',
+    player: {
+      id: 'p-host',
+      peerId: 'peer-host-2',
+      name: 'Host',
+      accentColor: PLAYER_ACCENT_COLORS[0],
+      tokenShape: 'sports_car',
+      avatarDataUrl: null,
+      isHost: false,
+    },
+  }).state;
+  assert.equal(afterRejoin.players.length, 2);
+  assert.equal(afterRejoin.players.find((p) => p.id === 'p-human2')?.isHost, true);
+  assert.equal(afterRejoin.players.find((p) => p.id === 'p-host')?.isHost, false);
+});

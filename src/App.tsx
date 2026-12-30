@@ -277,6 +277,10 @@ export default function App() {
     playerName: string;
     count: number;
   } | null>(null);
+  const [p2pSearchState, setP2pSearchState] = useState<{
+    status: 'searching' | 'not_found';
+    slug: string;
+  } | null>(null);
 
   const stateRef = useRef<GameState>(gameState);
   stateRef.current = gameState;
@@ -837,9 +841,10 @@ export default function App() {
     setGameState(fresh);
   }, [applyAction]);
 
-  const handleJoinP2P = useCallback(
-    async (slugRaw: string, existingSnapshot?: GameState) => {
+  const connectP2PRoom = useCallback(
+    async (slugRaw: string, isCreator: boolean, existingSnapshot?: GameState) => {
       const slug = slugRaw.trim() || generateRoomSlug();
+      setP2pSearchState(null);
       setRoomSlug(slug);
       setRoomHash(slug);
       setRejoinCandidate(null);
@@ -1096,8 +1101,7 @@ export default function App() {
       p2pRef.current = client;
 
       if (!existingSnapshot) {
-        const isJoiningExisting = Boolean(initialHashRoom && slug === initialHashRoom) || slug !== roomSlug;
-        // Join ourselves as initial player right away; only mark isHost when creating a fresh room
+        // Only mark isHost when explicitly creating a room
         applyAction(
           {
             type: 'JOIN_LOBBY',
@@ -1108,7 +1112,7 @@ export default function App() {
               accentColor: profileRef.current.accentColor,
               tokenShape: profileRef.current.tokenShape,
               avatarDataUrl: profileRef.current.avatarDataUrl,
-              isHost: !isJoiningExisting,
+              isHost: isCreator,
               connectionStatus: 'connected',
             },
           },
@@ -1157,7 +1161,33 @@ export default function App() {
         showToast('Could not reach WebRTC relay. You can still play Local Pass-and-Play.');
       }
     },
-    [applyAction, reconcileOwnProfileFromState, showToast, recordMatchStart, initialHashRoom, roomSlug]
+    [applyAction, reconcileOwnProfileFromState, showToast, recordMatchStart]
+  );
+
+  const handleCreateP2P = useCallback(
+    (slugRaw: string) => {
+      void connectP2PRoom(slugRaw, true);
+    },
+    [connectP2PRoom]
+  );
+
+  const handleJoinP2P = useCallback(
+    async (slugRaw: string, existingSnapshot?: GameState) => {
+      if (existingSnapshot) {
+        await connectP2PRoom(slugRaw, false, existingSnapshot);
+        return;
+      }
+      const slug = slugRaw.trim() || generateRoomSlug();
+      setP2pSearchState({ status: 'searching', slug });
+      const found = await probeRoomLive(slug, 2600);
+      if (!found) {
+        setP2pSearchState({ status: 'not_found', slug });
+        return;
+      }
+      setP2pSearchState(null);
+      await connectP2PRoom(slug, false);
+    },
+    [connectP2PRoom]
   );
 
   const handleAddBotP2P = useCallback(
@@ -1481,8 +1511,11 @@ export default function App() {
           p2pPeerCount={p2pPeerCount}
           invitedSlug={initialHashRoom}
           roomSlug={roomSlug}
+          p2pSearchState={p2pSearchState}
+          onClearP2PSearch={() => setP2pSearchState(null)}
           onUpdateProfile={handleUpdateProfile}
-          onCreateOrJoinP2P={(slug) => void handleJoinP2P(slug)}
+          onCreateP2P={handleCreateP2P}
+          onJoinP2P={(slug) => void handleJoinP2P(slug)}
           onLeaveP2P={() => void handleLeaveP2P()}
           onAddBotP2P={handleAddBotP2P}
           onRemovePlayerP2P={handleRemovePlayerP2P}

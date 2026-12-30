@@ -788,8 +788,14 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       if (idx === -1) return { state: inputState, events };
       const [removed] = state.players.splice(idx, 1);
       state.turnOrder = state.turnOrder.filter((id) => id !== action.playerId);
-      if (removed.isHost && state.players.length > 0) {
-        state.players[0].isHost = true;
+      if (removed.isHost) {
+        // Bots belong to the host; remove them when the host leaves
+        state.players = state.players.filter((p) => !p.isBot);
+        const remainingIds = new Set(state.players.map((p) => p.id));
+        state.turnOrder = state.turnOrder.filter((id) => remainingIds.has(id));
+        if (state.players.length > 0) {
+          state.players[0].isHost = true;
+        }
       }
       bumpVersion(state);
       return { state, events };
