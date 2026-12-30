@@ -1,9 +1,10 @@
-import { X } from 'lucide-react';
+import { ArrowLeftRight, X } from 'lucide-react';
 import { UPGRADE_TIER_LABELS } from '../game/boardData';
 import {
   canBuildOnSpace,
   canMortgageSpace,
   canSellOnSpace,
+  canTradeSpace,
   canUnmortgageSpace,
   formatMoney,
   getUnmortgageCost,
@@ -20,6 +21,7 @@ interface DeedModalProps {
   onSell: (spaceIndex: number) => void;
   onMortgage: (spaceIndex: number) => void;
   onUnmortgage: (spaceIndex: number) => void;
+  onTradeWithOwner?: (ownerId: string, spaceIndex: number) => void;
   onClose: () => void;
 }
 
@@ -31,13 +33,30 @@ export function DeedModal({
   onSell,
   onMortgage,
   onUnmortgage,
+  onTradeWithOwner,
   onClose,
 }: DeedModalProps) {
   const space = state.spaces[spaceIndex];
   if (!space) return null;
 
   const owner = space.ownerId ? state.players.find((p) => p.id === space.ownerId) : null;
+  const actingPlayer = actingPlayerId
+    ? state.players.find((p) => p.id === actingPlayerId)
+    : null;
   const isOwner = !!actingPlayerId && space.ownerId === actingPlayerId;
+  const canOpenTradeWithOwner =
+    !!onTradeWithOwner &&
+    !!owner &&
+    !owner.bankrupt &&
+    !!actingPlayer &&
+    !actingPlayer.isBot &&
+    !actingPlayer.bankrupt &&
+    !isOwner &&
+    space.price > 0 &&
+    state.phase !== 'lobby' &&
+    state.phase !== 'game_over';
+  const spaceTradable =
+    !!owner && canOpenTradeWithOwner && canTradeSpace(state, owner.id, space.index);
   const buildCheck = actingPlayerId ? canBuildOnSpace(state, actingPlayerId, spaceIndex) : { ok: false };
   const sellCheck = actingPlayerId ? canSellOnSpace(state, actingPlayerId, spaceIndex) : { ok: false };
   const mortCheck = actingPlayerId ? canMortgageSpace(state, actingPlayerId, spaceIndex) : { ok: false };
@@ -244,6 +263,26 @@ export function DeedModal({
                 >
                   Unmortgage ({formatMoney(getUnmortgageCost(space))})
                 </button>
+              )}
+            </div>
+          )}
+
+          {canOpenTradeWithOwner && owner && onTradeWithOwner && (
+            <div className="pt-2 border-t border-[#D6D0C4] space-y-1.5">
+              <button
+                type="button"
+                onClick={() => onTradeWithOwner(owner.id, space.index)}
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-xs font-bold bg-[#181B22] text-[#F4F1EA] hover:bg-[#262B36] transition-colors cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5 text-[#D4A14A]" />
+                <span>
+                  Trade with {owner.name}
+                </span>
+              </button>
+              {!spaceTradable && (
+                <div className="text-[11px] text-[#525866] text-center">
+                  Opens trade window (upgrades in this color set must be sold before trading this deed).
+                </div>
               )}
             </div>
           )}

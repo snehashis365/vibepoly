@@ -193,6 +193,7 @@ export default function App() {
   const [tradeTarget, setTradeTarget] = useState<{
     toPlayerId: string;
     initialOffer?: TradeOffer | null;
+    initialRequestSpaceIndex?: number;
   } | null>(null);
   const [diceStatusLabel, setDiceStatusLabel] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -377,7 +378,10 @@ export default function App() {
       (t) =>
         t.status === 'pending' &&
         gameState.players.some(
-          (p) => p.id === t.toPlayerId && isBotProxiedPlayer(gameState, p) && !p.bankrupt
+          (p) =>
+            p.id === t.toPlayerId &&
+            (p.isBot || isBotProxiedPlayer(gameState, p)) &&
+            !p.bankrupt
         )
     );
     if (botTrade) {
@@ -404,7 +408,7 @@ export default function App() {
     // 3. Drive active bot or bot-proxied player turn (wait for movement animations to finish)
     if (isAnimatingMove) return;
     const ap = getActivePlayer(gameState);
-    if (!ap || !isBotProxiedPlayer(gameState, ap) || ap.bankrupt) return;
+    if (!ap || (!ap.isBot && !isBotProxiedPlayer(gameState, ap)) || ap.bankrupt) return;
 
     const delayMs = gameState.activeCard
       ? 1400
@@ -415,7 +419,7 @@ export default function App() {
     const tId = window.setTimeout(() => {
       const cur = stateRef.current;
       const curAp = getActivePlayer(cur);
-      if (!curAp || !isBotProxiedPlayer(cur, curAp) || curAp.bankrupt) return;
+      if (!curAp || (!curAp.isBot && !isBotProxiedPlayer(cur, curAp)) || curAp.bankrupt) return;
       const next = decideBotTurnAction(cur, Date.now());
       if (next === 'ROLL') {
         const bytes = new Uint32Array(3);
@@ -1639,6 +1643,10 @@ export default function App() {
               true
             )
           }
+          onTradeWithOwner={(ownerId, idx) => {
+            setSelectedSpaceIndex(null);
+            setTradeTarget({ toPlayerId: ownerId, initialRequestSpaceIndex: idx });
+          }}
           onClose={() => setSelectedSpaceIndex(null)}
         />
       )}
@@ -1650,6 +1658,7 @@ export default function App() {
           fromPlayerId={actingPlayerId}
           toPlayerId={tradeTarget.toPlayerId}
           initialOffer={tradeTarget.initialOffer}
+          initialRequestSpaceIndex={tradeTarget.initialRequestSpaceIndex}
           isMyTurn={isMyTurn}
           isEditingQueued={tradeTarget.initialOffer?.status === 'queued'}
           onPropose={(offer, queue) => {

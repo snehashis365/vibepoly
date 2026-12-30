@@ -16,6 +16,7 @@ interface TradeModalProps {
   fromPlayerId: string;
   toPlayerId: string;
   initialOffer?: TradeOffer | null;
+  initialRequestSpaceIndex?: number;
   isMyTurn?: boolean;
   isEditingQueued?: boolean;
   onPropose: (offer: Omit<TradeOffer, 'id' | 'createdAt' | 'status'>, queue: boolean) => void;
@@ -27,6 +28,7 @@ export function TradeModal({
   fromPlayerId,
   toPlayerId,
   initialOffer,
+  initialRequestSpaceIndex,
   isMyTurn = true,
   isEditingQueued = false,
   onPropose,
@@ -38,7 +40,16 @@ export function TradeModal({
   const [offerCash, setOfferCash] = useState(initialOffer?.offerCash ?? 0);
   const [requestCash, setRequestCash] = useState(initialOffer?.requestCash ?? 0);
   const [offerSpaces, setOfferSpaces] = useState<number[]>(initialOffer?.offerSpaces ?? []);
-  const [requestSpaces, setRequestSpaces] = useState<number[]>(initialOffer?.requestSpaces ?? []);
+  const [requestSpaces, setRequestSpaces] = useState<number[]>(() => {
+    if (initialOffer?.requestSpaces) return initialOffer.requestSpaces;
+    if (
+      typeof initialRequestSpaceIndex === 'number' &&
+      canTradeSpace(state, toPlayerId, initialRequestSpaceIndex)
+    ) {
+      return [initialRequestSpaceIndex];
+    }
+    return [];
+  });
   const [offerWaivers, setOfferWaivers] = useState(initialOffer?.offerWaivers ?? 0);
   const [requestWaivers, setRequestWaivers] = useState(initialOffer?.requestWaivers ?? 0);
 
