@@ -50,7 +50,9 @@ export class P2PRoomClient {
   private rollCommits = new Map<string, string>();
   private rollReveals = new Map<string, string>();
   private mySecret: string | null = null;
+  private hasRevealed = false;
   private rollTimeout: number | null = null;
+  private rollFallbackTimer: number | null = null;
   private syncBuffer: GameState[] = [];
   private syncTimer: number | null = null;
   private unsubscribers: Array<() => void> = [];
@@ -309,14 +311,24 @@ export class P2PRoomClient {
     this.syncBuffer = [];
   }
 
+  /** Clears any in-flight commit-reveal dice state (e.g. when ROLL_RESULT arrives). */
+  clearPendingRoll(): void {
+    if (!this.activeRollId) return;
+    this.resetRollState('');
+    this.callbacks.onDicePhase?.(null);
+  }
+
   /** Starts a tamper-proof SHA-256 Commit-Reveal dice roll across all active peers. */
   async startCommitRevealRoll(rollerPlayerId: string): Promise<void> {
+    if (this.activeRollId) return;
     const rollId = `r-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
     this.resetRollState(rollId);
-    this.mySecret = generateHexSecret();
-    const hash = await sha256Hex(this.mySecret);
-    this.rollCommits.set(this.currentProfile.id, hash);
+    const secret = generateHexSecret();
+    this.mySecret = secret;
     this.callbacks.onDicePhase?.('Verifying fair roll...');
+    const hash = await sha256Hex(secret);
+    if (this.activeRollId !== rollId) return;
+    this.rollCommits.set(this.currentProfile.id, hash);
 
     const initPkt: RollPacket = {
       kind: 'init',
@@ -335,17 +347,27 @@ export class P2PRoomClient {
 
     this.rollTimeout = window.setTimeout(() => {
       void this.triggerRevealAndFinalize(rollerPlayerId);
-    }, 2400);
+    }, 2000);
+
+    // Hard safety net so the roller never stays stuck if peers drop
+    this.rollFallbackTimer = window.setTimeout(() => {
+      void this.finalizeRoll(rollerPlayerId);
+    }, 3800);
   }
 
   private resetRollState(rollId: string): void {
-    this.activeRollId = rollId;
+    this.activeRollId = rollId || null;
     this.rollCommits.clear();
     this.rollReveals.clear();
     this.mySecret = null;
+    this.hasRevealed = false;
     if (this.rollTimeout) {
       window.clearTimeout(this.rollTimeout);
       this.rollTimeout = null;
+    }
+    if (this.rollFallbackTimer) {
+      window.clearTimeout(this.rollFallbackTimer);
+      this.rollFallbackTimer = null;
     }
   }
 
@@ -353,28 +375,39 @@ export class P2PRoomClient {
     if (!pkt || !pkt.rollId) return;
 
     if (pkt.kind === 'init') {
-      this.resetRollState(pkt.rollId);
+      const rollId = pkt.rollId;
+      this.resetRollState(rollId);
       if (pkt.hash) this.rollCommits.set(pkt.senderPlayerId, pkt.hash);
-      this.mySecret = generateHexSecret();
-      const myHash = await sha256Hex(this.mySecret);
-      this.rollCommits.set(this.currentProfile.id, myHash);
+      const secret = generateHexSecret();
+      this.mySecret = secret;
       this.callbacks.onDicePhase?.('Committing dice seed...');
+      const myHash = await sha256Hex(secret);
+      if (this.activeRollId !== rollId) return;
+      this.rollCommits.set(this.currentProfile.id, myHash);
       this.sendRollFn?.({
         kind: 'commit',
-        rollId: pkt.rollId,
+        rollId,
         rollerPlayerId: pkt.rollerPlayerId,
         senderPlayerId: this.currentProfile.id,
         hash: myHash,
       } as unknown as JsonSafe).catch(() => {});
+
+      // Safety timeout so non-roller peers never stay stuck on "Committing dice seed..."
+      this.rollFallbackTimer = window.setTimeout(() => {
+        if (this.activeRollId === rollId) {
+          this.clearPendingRoll();
+        }
+      }, 3600);
       return;
     }
 
-    if (pkt.rollId !== this.activeRollId) return;
+    const rollId = pkt.rollId;
+    if (rollId !== this.activeRollId) return;
 
     if (pkt.kind === 'commit' && pkt.hash) {
       this.rollCommits.set(pkt.senderPlayerId, pkt.hash);
       const expected = Math.max(2, this.getConnectedPeerCount() + 1);
-      if (this.rollCommits.size >= expected) {
+      if (!this.hasRevealed && this.rollCommits.size >= expected) {
         await this.triggerRevealAndFinalize(pkt.rollerPlayerId);
       }
       return;
@@ -384,10 +417,15 @@ export class P2PRoomClient {
       const committed = this.rollCommits.get(pkt.senderPlayerId);
       if (committed) {
         const verify = await sha256Hex(pkt.secret);
+        if (this.activeRollId !== rollId) return;
         if (verify === committed) {
           this.rollReveals.set(pkt.senderPlayerId, pkt.secret);
         }
       }
+      if (!this.hasRevealed) {
+        await this.triggerRevealAndFinalize(pkt.rollerPlayerId);
+      }
+      if (this.activeRollId !== rollId) return;
       if (this.rollReveals.size >= this.rollCommits.size && this.rollCommits.size > 0) {
         await this.finalizeRoll(pkt.rollerPlayerId);
       }
@@ -395,7 +433,8 @@ export class P2PRoomClient {
   }
 
   private async triggerRevealAndFinalize(rollerPlayerId: string): Promise<void> {
-    if (!this.activeRollId || !this.mySecret) return;
+    if (!this.activeRollId || !this.mySecret || this.hasRevealed) return;
+    this.hasRevealed = true;
     if (this.rollTimeout) {
       window.clearTimeout(this.rollTimeout);
       this.rollTimeout = null;
@@ -411,7 +450,7 @@ export class P2PRoomClient {
 
     this.rollTimeout = window.setTimeout(() => {
       void this.finalizeRoll(rollerPlayerId);
-    }, 1600);
+    }, 1400);
   }
 
   private async finalizeRoll(rollerPlayerId: string): Promise<void> {
@@ -443,6 +482,7 @@ export class P2PRoomClient {
 
   async leave(): Promise<void> {
     if (this.rollTimeout) window.clearTimeout(this.rollTimeout);
+    if (this.rollFallbackTimer) window.clearTimeout(this.rollFallbackTimer);
     if (this.syncTimer) window.clearTimeout(this.syncTimer);
     for (const unsub of this.unsubscribers) unsub();
     this.unsubscribers = [];

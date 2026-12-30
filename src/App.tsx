@@ -306,6 +306,10 @@ export default function App() {
       }
       stateRef.current = res.state;
       setGameState(res.state);
+      if (action.type === 'ROLL_RESULT') {
+        setDiceStatusLabel(null);
+        p2pRef.current?.clearPendingRoll();
+      }
       // Release any deferred card/jail teleport move right when its dialog is dismissed
       if (action.type === 'DISMISS_CARD' && pendingRedirectRef.current) {
         const deferred = [...pendingRedirectRef.current, ...res.events];
