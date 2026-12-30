@@ -204,7 +204,8 @@ export function LobbyModal({
   };
 
   const handleCopyInvite = () => {
-    const url = `${window.location.origin}${window.location.pathname}#room=${encodeURIComponent(roomSlug)}`;
+    const kind = roomState.mode === 'cloud' ? 'cloud' : 'room';
+    const url = `${window.location.origin}${window.location.pathname}#${kind}=${encodeURIComponent(roomSlug)}`;
     navigator.clipboard?.writeText(url).catch(() => {});
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1800);
