@@ -973,6 +973,8 @@ export function mergeLobbyStates(local: GameState, remote: GameState): GameState
     return remote.stateVersion > local.stateVersion ? remote : local;
   }
 
+  const hasLocalHost = local.players.some((p) => p.isHost);
+  const hasRemoteHost = remote.players.some((p) => p.isHost);
   const localHostId = local.players.find((p) => p.isHost)?.id ?? local.players[0]?.id ?? 'zzz';
   const remoteHostId = remote.players.find((p) => p.isHost)?.id ?? remote.players[0]?.id ?? 'zzz';
 
@@ -982,6 +984,12 @@ export function mergeLobbyStates(local: GameState, remote: GameState): GameState
     base = remote;
     incoming = local;
   } else if (local.players.length > remote.players.length) {
+    base = local;
+    incoming = remote;
+  } else if (hasRemoteHost && !hasLocalHost) {
+    base = remote;
+    incoming = local;
+  } else if (hasLocalHost && !hasRemoteHost) {
     base = local;
     incoming = remote;
   } else if (remote.stateVersion > local.stateVersion) {

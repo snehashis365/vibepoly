@@ -1096,7 +1096,8 @@ export default function App() {
       p2pRef.current = client;
 
       if (!existingSnapshot) {
-        // Join ourselves as initial player/host right away so Lobby populates immediately
+        const isJoiningExisting = Boolean(initialHashRoom && slug === initialHashRoom) || slug !== roomSlug;
+        // Join ourselves as initial player right away; only mark isHost when creating a fresh room
         applyAction(
           {
             type: 'JOIN_LOBBY',
@@ -1107,7 +1108,7 @@ export default function App() {
               accentColor: profileRef.current.accentColor,
               tokenShape: profileRef.current.tokenShape,
               avatarDataUrl: profileRef.current.avatarDataUrl,
-              isHost: true,
+              isHost: !isJoiningExisting,
               connectionStatus: 'connected',
             },
           },
@@ -1133,11 +1134,30 @@ export default function App() {
           }
         }
         client.requestMajoritySync();
+        if (!existingSnapshot) {
+          window.setTimeout(() => {
+            if (p2pRef.current !== client) return;
+            const cur = stateRef.current;
+            if (
+              cur.phase === 'lobby' &&
+              cur.players.length === 1 &&
+              !cur.players[0].isHost &&
+              client.getConnectedPeerCount() === 0
+            ) {
+              const promoted = {
+                ...cur,
+                players: [{ ...cur.players[0], isHost: true }],
+              };
+              stateRef.current = promoted;
+              setGameState(promoted);
+            }
+          }, 1500);
+        }
       } catch {
         showToast('Could not reach WebRTC relay. You can still play Local Pass-and-Play.');
       }
     },
-    [applyAction, reconcileOwnProfileFromState, showToast, recordMatchStart]
+    [applyAction, reconcileOwnProfileFromState, showToast, recordMatchStart, initialHashRoom, roomSlug]
   );
 
   const handleAddBotP2P = useCallback(

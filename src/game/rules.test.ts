@@ -1311,3 +1311,50 @@ test('end-to-end deterministic replay of a short multi-turn sequence succeeds', 
   assert.equal(replay.finalHash, expectedHash);
   assert.equal(replay.finalState.spaces[3].ownerId, 'local-p1');
 });
+
+test('mergeLobbyStates preserves existing host when a joiner has smaller ID or higher version, and promotes next in join order only on LEAVE_LOBBY', () => {
+  const hostRoom = gameReducer(createInitialGameState('host-room', 'p2p', RULES_PRESETS.classic), {
+    type: 'JOIN_LOBBY',
+    player: {
+      id: 'p-zzz',
+      peerId: 'peer-host',
+      name: 'Host',
+      accentColor: PLAYER_ACCENT_COLORS[0],
+      tokenShape: 'sports_car',
+      avatarDataUrl: null,
+      isHost: true,
+    },
+  }).state;
+
+  // Joiner has alphabetically smaller id ('p-aaa') and bumped stateVersion (e.g. edited profile)
+  let joinerRoom = gameReducer(createInitialGameState('host-room', 'p2p', RULES_PRESETS.classic), {
+    type: 'JOIN_LOBBY',
+    player: {
+      id: 'p-aaa',
+      peerId: 'peer-joiner',
+      name: 'Joiner',
+      accentColor: PLAYER_ACCENT_COLORS[1],
+      tokenShape: TOKEN_OPTIONS[1].id,
+      avatarDataUrl: null,
+      isHost: false,
+    },
+  }).state;
+  joinerRoom = gameReducer(joinerRoom, {
+    type: 'UPDATE_PROFILE',
+    playerId: 'p-aaa',
+    name: 'Joiner2',
+  }).state;
+
+  const merged = mergeLobbyStates(joinerRoom, hostRoom);
+  assert.equal(merged.players.length, 2);
+  assert.equal(merged.players[0].id, 'p-zzz');
+  assert.equal(merged.players[0].isHost, true);
+  assert.equal(merged.players[1].id, 'p-aaa');
+  assert.equal(merged.players[1].isHost, false);
+
+  // Only when host leaves does the next player in join order become host
+  const afterLeave = gameReducer(merged, { type: 'LEAVE_LOBBY', playerId: 'p-zzz' }).state;
+  assert.equal(afterLeave.players.length, 1);
+  assert.equal(afterLeave.players[0].id, 'p-aaa');
+  assert.equal(afterLeave.players[0].isHost, true);
+});
