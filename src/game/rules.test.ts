@@ -1473,3 +1473,42 @@ test('mergeLobbyStates preserves incoming host when base has no host and SET_PEE
   assert.equal(live.players.find((p) => p.id === 'p-creator')?.isHost, false);
   assert.equal(live.players.find((p) => p.id === 'p-joiner')?.isHost, true);
 });
+
+test('START_GAME produces identical turnOrder and stateHash regardless of lobby player join order', async () => {
+  const pA = {
+    id: 'p-alpha',
+    peerId: 'peer-a',
+    name: 'Alex',
+    accentColor: PLAYER_ACCENT_COLORS[0],
+    tokenShape: 'sports_car' as const,
+    avatarDataUrl: null,
+    isHost: true,
+  };
+  const pB = {
+    id: 'p-beta',
+    peerId: 'peer-b',
+    name: 'Sam',
+    accentColor: PLAYER_ACCENT_COLORS[1],
+    tokenShape: TOKEN_OPTIONS[1].id,
+    avatarDataUrl: null,
+    isHost: false,
+  };
+
+  let lobbyAB = gameReducer(createInitialGameState('order-room', 'p2p', RULES_PRESETS.classic), {
+    type: 'JOIN_LOBBY',
+    player: pA,
+  }).state;
+  lobbyAB = gameReducer(lobbyAB, { type: 'JOIN_LOBBY', player: pB }).state;
+
+  let lobbyBA = gameReducer(createInitialGameState('order-room', 'p2p', RULES_PRESETS.classic), {
+    type: 'JOIN_LOBBY',
+    player: pB,
+  }).state;
+  lobbyBA = gameReducer(lobbyBA, { type: 'JOIN_LOBBY', player: pA }).state;
+
+  const startedAB = gameReducer(lobbyAB, { type: 'START_GAME', playerId: 'p-alpha', seed: 12345, now: 5000 }).state;
+  const startedBA = gameReducer(lobbyBA, { type: 'START_GAME', playerId: 'p-alpha', seed: 12345, now: 5000 }).state;
+
+  assert.deepEqual(startedAB.turnOrder, startedBA.turnOrder);
+  assert.equal(await computeStateHash(startedAB), await computeStateHash(startedBA));
+});

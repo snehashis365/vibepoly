@@ -87,15 +87,17 @@ export function canonicalizeGameState(state: GameState): Record<string, unknown>
           eligibleVoterIds: [...state.activeDisconnectVote.eligibleVoterIds],
         }
       : null,
-    players: state.players.map((p) => ({
-      id: p.id,
-      cash: p.cash,
-      position: p.position,
-      inTaxAudit: p.inTaxAudit,
-      auditTurns: p.auditTurns,
-      waiverCards: p.waiverCards,
-      bankrupt: p.bankrupt,
-    })),
+    players: [...state.players]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((p) => ({
+        id: p.id,
+        cash: p.cash,
+        position: p.position,
+        inTaxAudit: p.inTaxAudit,
+        auditTurns: p.auditTurns,
+        waiverCards: p.waiverCards,
+        bankrupt: p.bankrupt,
+      })),
     spaces: state.spaces.map((s) => ({
       index: s.index,
       ownerId: s.ownerId,

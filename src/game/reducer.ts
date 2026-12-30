@@ -863,7 +863,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       const seed = action.seed ?? deriveSyncHashSeed(`${state.roomId}-${action.now ?? 1}`);
       state.rngSeed = seed;
       state.turnOrder = shuffleDeterministic(
-        state.players.map((p) => p.id),
+        state.players.map((p) => p.id).sort(),
         seed ^ 0x9e3779b9
       );
       state.marketNewsDeck = shuffleDeterministic(state.marketNewsDeck, seed ^ 0x85ebca6b);
