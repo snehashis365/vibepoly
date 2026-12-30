@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertCircle, ArrowLeftRight, Clock, Sparkles, X } from 'lucide-react';
+import { AlertCircle, ArrowLeftRight, Clock, Scale, Sparkles, X } from 'lucide-react';
 import {
   canTradeSpace,
   formatMoney,
@@ -8,7 +8,7 @@ import {
   summarizeTradeValue,
   validateTradeOffer,
 } from '../game/rules';
-import type { GameState, TradeOffer } from '../game/types';
+import type { GameState, SpaceState, TradeOffer } from '../game/types';
 import { BrandLogo } from './BrandLogo';
 
 interface TradeModalProps {
@@ -21,6 +21,17 @@ interface TradeModalProps {
   isEditingQueued?: boolean;
   onPropose: (offer: Omit<TradeOffer, 'id' | 'createdAt' | 'status'>, queue: boolean) => void;
   onClose: () => void;
+}
+
+interface TradeCategoryGroup {
+  category: string;
+  color: string;
+  totalInCategory: number;
+  fromOwnedCount: number;
+  toOwnedCount: number;
+  fromSpaces: SpaceState[];
+  toSpaces: SpaceState[];
+  firstIndex: number;
 }
 
 export function TradeModal({
@@ -81,10 +92,40 @@ export function TradeModal({
     requestWaivers,
   ]);
 
-  if (!fromPlayer || !toPlayer || !summary) return null;
+  const categoryGroups = useMemo<TradeCategoryGroup[]>(() => {
+    if (!fromPlayer || !toPlayer) return [];
+    const map = new Map<string, TradeCategoryGroup>();
 
-  const fromTradable = state.spaces.filter((s) => canTradeSpace(state, fromPlayer.id, s.index));
-  const toTradable = state.spaces.filter((s) => canTradeSpace(state, toPlayer.id, s.index));
+    for (const space of state.spaces) {
+      if (space.price <= 0) continue;
+      const fromCanTrade = canTradeSpace(state, fromPlayer.id, space.index);
+      const toCanTrade = canTradeSpace(state, toPlayer.id, space.index);
+      if (!fromCanTrade && !toCanTrade) continue;
+
+      let group = map.get(space.category);
+      if (!group) {
+        const allInCat = state.spaces.filter((s) => s.price > 0 && s.category === space.category);
+        group = {
+          category: space.category,
+          color: space.color,
+          totalInCategory: allInCat.length,
+          fromOwnedCount: allInCat.filter((s) => s.ownerId === fromPlayer.id).length,
+          toOwnedCount: allInCat.filter((s) => s.ownerId === toPlayer.id).length,
+          fromSpaces: [],
+          toSpaces: [],
+          firstIndex: space.index,
+        };
+        map.set(space.category, group);
+      }
+
+      if (fromCanTrade) group.fromSpaces.push(space);
+      if (toCanTrade) group.toSpaces.push(space);
+    }
+
+    return Array.from(map.values()).sort((a, b) => a.firstIndex - b.firstIndex);
+  }, [state, fromPlayer, toPlayer]);
+
+  if (!fromPlayer || !toPlayer || !summary) return null;
 
   const toggleIndex = (list: number[], setList: (n: number[]) => void, idx: number) => {
     setList(list.includes(idx) ? list.filter((i) => i !== idx) : [...list, idx]);
@@ -116,6 +157,52 @@ export function TradeModal({
   const maxGap = getMaxTradeValueGap(state);
   const gapExceeded = validation.gap > maxGap;
 
+  // Cash equalizer math: cancels overlapping cash so only the needed delta stays on one side
+  const nonCashDiff =
+    summary.requestTotal - requestCash - (summary.offerTotal - offerCash);
+  const valueDiff = summary.requestTotal - summary.offerTotal;
+
+  const balanceAction = (() => {
+    if (valueDiff === 0) return null;
+    if (nonCashDiff > 0) {
+      const target = Math.min(fromPlayer.cash, nonCashDiff);
+      const isCapped = nonCashDiff > fromPlayer.cash;
+      return {
+        label: isCapped
+          ? `Match Cash (Max ${formatMoney(target)})`
+          : `Add ${formatMoney(target)} Cash`,
+        disabled: target === offerCash && requestCash === 0,
+        apply: () => {
+          setOfferCash(target);
+          setRequestCash(0);
+        },
+      };
+    }
+    if (nonCashDiff < 0) {
+      const needed = Math.abs(nonCashDiff);
+      const target = Math.min(toPlayer.cash, needed);
+      const isCapped = needed > toPlayer.cash;
+      return {
+        label: isCapped
+          ? `Request Cash (Max ${formatMoney(target)})`
+          : `Request ${formatMoney(target)} Cash`,
+        disabled: target === requestCash && offerCash === 0,
+        apply: () => {
+          setRequestCash(target);
+          setOfferCash(0);
+        },
+      };
+    }
+    return {
+      label: 'Balance Cash to ₹0',
+      disabled: offerCash === 0 && requestCash === 0,
+      apply: () => {
+        setOfferCash(0);
+        setRequestCash(0);
+      },
+    };
+  })();
+
   const handleSubmit = () => {
     if (!validation.ok) return;
     onPropose(
@@ -146,6 +233,34 @@ export function TradeModal({
   const offerSharePct =
     totalCombined > 0 ? Math.round((summary.offerTotal / totalCombined) * 100) : 50;
 
+  const renderSpaceItem = (
+    s: SpaceState,
+    selected: boolean,
+    onToggle: () => void
+  ) => (
+    <label
+      key={s.index}
+      className={`flex items-center gap-2 text-xs px-2.5 py-1.5 rounded-md border cursor-pointer transition-colors ${
+        selected
+          ? 'bg-[#262E3D] border-[#D4A14A]'
+          : 'bg-[#151920] border-[#2D333D] hover:border-[#424B5B]'
+      }`}
+    >
+      <input
+        type="checkbox"
+        checked={selected}
+        onChange={onToggle}
+        className="accent-[#D4A14A] shrink-0"
+      />
+      <BrandLogo spaceIndex={s.index} size={20} />
+      <span className="truncate flex-1">{s.name}</span>
+      <span className="font-mono text-[10px] text-[#9DA5B4] tabular-nums shrink-0">
+        {formatMoney(getSpaceTradeValue(s))}
+        {s.mortgaged ? '*' : ''}
+      </span>
+    </label>
+  );
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-[#0C0F14]/75 p-4"
@@ -155,7 +270,7 @@ export function TradeModal({
       aria-label="Trade builder"
     >
       <div
-        className="w-full max-w-[700px] rounded-xl bg-[#151920] border border-[#2D333D] shadow-2xl overflow-hidden text-[#F2F4F7]"
+        className="w-full max-w-[760px] rounded-xl bg-[#151920] border border-[#2D333D] shadow-2xl overflow-hidden text-[#F2F4F7]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#2D333D]">
@@ -180,9 +295,10 @@ export function TradeModal({
         </div>
 
         <div className="p-5 space-y-4 max-h-[72vh] overflow-y-auto vp-scroll">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Sender Side */}
-            <div className="space-y-3 bg-[#1C212B] p-3.5 rounded-lg border border-[#2D333D]">
+          {/* Cash & Jail Pass Inputs Side-by-Side */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {/* Sender Cash */}
+            <div className="space-y-2.5 bg-[#1C212B] p-3.5 rounded-lg border border-[#2D333D]">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-display font-bold text-sm truncate" style={{ color: fromPlayer.accentColor }}>
                   You offer ({fromPlayer.name})
@@ -234,44 +350,14 @@ export function TradeModal({
                     onChange={(e) =>
                       setOfferWaivers(Math.max(0, Math.min(fromPlayer.waiverCards, Number(e.target.value))))
                     }
-                    className="w-14 bg-[#151920] border border-[#2D333D] rounded px-2 py-1 text-right font-mono tabular-nums"
+                    className="w-14 bg-[#151920] border border-[#2D333D] rounded px-2 py-1 text-right font-mono tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                 </label>
               )}
-
-              <div className="space-y-1.5">
-                <div className="text-[10px] uppercase tracking-wider text-[#9DA5B4]">Brands</div>
-                {fromTradable.length === 0 ? (
-                  <div className="text-[11px] text-[#9DA5B4]/70">No unbuilt brands available.</div>
-                ) : (
-                  fromTradable.map((s) => (
-                    <label
-                      key={s.index}
-                      className={`flex items-center gap-2 text-xs px-2 py-1.5 rounded border cursor-pointer ${
-                        offerSpaces.includes(s.index)
-                          ? 'bg-[#262E3D] border-[#D4A14A]'
-                          : 'bg-[#151920] border-[#2D333D]'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={offerSpaces.includes(s.index)}
-                        onChange={() => toggleIndex(offerSpaces, setOfferSpaces, s.index)}
-                      />
-                      <BrandLogo spaceIndex={s.index} size={20} />
-                      <span className="truncate flex-1">{s.name}</span>
-                      <span className="font-mono text-[10px] text-[#9DA5B4] tabular-nums">
-                        {formatMoney(getSpaceTradeValue(s))}
-                        {s.mortgaged ? '*' : ''}
-                      </span>
-                    </label>
-                  ))
-                )}
-              </div>
             </div>
 
-            {/* Recipient Side */}
-            <div className="space-y-3 bg-[#1C212B] p-3.5 rounded-lg border border-[#2D333D]">
+            {/* Recipient Cash */}
+            <div className="space-y-2.5 bg-[#1C212B] p-3.5 rounded-lg border border-[#2D333D]">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-display font-bold text-sm truncate" style={{ color: toPlayer.accentColor }}>
                   You request ({toPlayer.name})
@@ -323,41 +409,87 @@ export function TradeModal({
                     onChange={(e) =>
                       setRequestWaivers(Math.max(0, Math.min(toPlayer.waiverCards, Number(e.target.value))))
                     }
-                    className="w-14 bg-[#151920] border border-[#2D333D] rounded px-2 py-1 text-right font-mono tabular-nums"
+                    className="w-14 bg-[#151920] border border-[#2D333D] rounded px-2 py-1 text-right font-mono tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                 </label>
               )}
-
-              <div className="space-y-1.5">
-                <div className="text-[10px] uppercase tracking-wider text-[#9DA5B4]">Brands</div>
-                {toTradable.length === 0 ? (
-                  <div className="text-[11px] text-[#9DA5B4]/70">No unbuilt brands available.</div>
-                ) : (
-                  toTradable.map((s) => (
-                    <label
-                      key={s.index}
-                      className={`flex items-center gap-2 text-xs px-2 py-1.5 rounded border cursor-pointer ${
-                        requestSpaces.includes(s.index)
-                          ? 'bg-[#262E3D] border-[#D4A14A]'
-                          : 'bg-[#151920] border-[#2D333D]'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={requestSpaces.includes(s.index)}
-                        onChange={() => toggleIndex(requestSpaces, setRequestSpaces, s.index)}
-                      />
-                      <BrandLogo spaceIndex={s.index} size={20} />
-                      <span className="truncate flex-1">{s.name}</span>
-                      <span className="font-mono text-[10px] text-[#9DA5B4] tabular-nums">
-                        {formatMoney(getSpaceTradeValue(s))}
-                        {s.mortgaged ? '*' : ''}
-                      </span>
-                    </label>
-                  ))
-                )}
-              </div>
             </div>
+          </div>
+
+          {/* Category-by-Category Brands Comparison */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-[#9DA5B4]">
+              <span>Brands by Category</span>
+              <span className="font-mono normal-case tracking-normal text-[#7E8796]">
+                Unbuilt deeds only
+              </span>
+            </div>
+
+            {categoryGroups.length === 0 ? (
+              <div className="rounded-lg bg-[#1C212B] border border-[#2D333D] px-4 py-4 text-center text-xs text-[#9DA5B4]/80">
+                Neither player has unbuilt brands available to trade yet.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {categoryGroups.map((group) => (
+                  <div
+                    key={group.category}
+                    className="rounded-lg bg-[#1C212B] border border-[#2D333D] overflow-hidden"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#181D26] border-b border-[#2D333D]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: group.color }}
+                        />
+                        <span className="font-display font-bold text-xs text-[#F2F4F7] truncate">
+                          {group.category}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 text-[10px] font-mono tabular-nums text-[#9DA5B4] shrink-0">
+                        <span style={{ color: fromPlayer.accentColor }}>
+                          You {group.fromOwnedCount}/{group.totalInCategory}
+                        </span>
+                        <span className="opacity-40">·</span>
+                        <span style={{ color: toPlayer.accentColor }}>
+                          {toPlayer.name} {group.toOwnedCount}/{group.totalInCategory}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[#2D333D]">
+                      <div className="p-2.5 space-y-1.5">
+                        {group.fromSpaces.length > 0 ? (
+                          group.fromSpaces.map((s) =>
+                            renderSpaceItem(s, offerSpaces.includes(s.index), () =>
+                              toggleIndex(offerSpaces, setOfferSpaces, s.index)
+                            )
+                          )
+                        ) : (
+                          <div className="text-[11px] text-[#7E8796] italic py-1.5 px-1">
+                            You own none
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-2.5 space-y-1.5">
+                        {group.toSpaces.length > 0 ? (
+                          group.toSpaces.map((s) =>
+                            renderSpaceItem(s, requestSpaces.includes(s.index), () =>
+                              toggleIndex(requestSpaces, setRequestSpaces, s.index)
+                            )
+                          )
+                        ) : (
+                          <div className="text-[11px] text-[#7E8796] italic py-1.5 px-1">
+                            {toPlayer.name} owns none
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Live Side-by-Side Value Comparator */}
@@ -443,16 +575,30 @@ export function TradeModal({
                 ))}
               </div>
             )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] font-mono">
               <span className={gapExceeded ? 'text-[#FCA5A5] font-bold' : 'text-[#9DA5B4]'}>
                 Value Gap: {formatMoney(validation.gap)} / {formatMoney(maxGap)} limit
               </span>
-              {!isMyTurn && (
-                <span className="inline-flex items-center gap-1 text-[#93C5FD]">
-                  <Clock className="w-3 h-3" />
-                  Auto-sends when your turn starts
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {balanceAction && (
+                  <button
+                    type="button"
+                    disabled={balanceAction.disabled}
+                    onClick={balanceAction.apply}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-sans font-semibold bg-[#243044] border border-[#D4A14A]/60 text-[#FDE68A] hover:bg-[#2F3E57] disabled:opacity-40 cursor-pointer transition-colors"
+                  >
+                    <Scale className="w-3.5 h-3.5 text-[#D4A14A]" />
+                    <span>{balanceAction.label}</span>
+                  </button>
+                )}
+                {!isMyTurn && (
+                  <span className="inline-flex items-center gap-1 text-[#93C5FD]">
+                    <Clock className="w-3 h-3" />
+                    Auto-sends when your turn starts
+                  </span>
+                )}
+              </div>
             </div>
 
             {hasContent && !validation.ok && validation.reason && (

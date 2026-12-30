@@ -269,7 +269,17 @@ export type GameEvent =
   | { type: 'VICTORY'; winnerId: string }
   | { type: 'CASH_CHANGE'; playerId: string; delta: number }
   | { type: 'CASINO_RESOLVED'; playerId: string; rolledDie: number; won: boolean; netDelta: number }
-  | { type: 'MORTGAGE_FORECLOSED'; spaceIndex: number; previousOwnerId: string };
+  | { type: 'MORTGAGE_FORECLOSED'; spaceIndex: number; previousOwnerId: string }
+  | {
+      type: 'RENT_PAID';
+      payerId: string;
+      ownerId: string;
+      spaceIndex: number;
+      amount: number;
+      isFullSet?: boolean;
+      diceTotal?: number;
+      multiplier?: number;
+    };
 
 export type GameAction =
   | {

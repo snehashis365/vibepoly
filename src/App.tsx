@@ -21,6 +21,7 @@ import { CasinoModal } from './components/CasinoModal';
 import { DebtModal } from './components/DebtModal';
 import { DeedModal } from './components/DeedModal';
 import { LobbyModal } from './components/LobbyModal';
+import { RentModal, type RentPopupData } from './components/RentModal';
 import { RosterTradeDrawer } from './components/RosterTradeDrawer';
 import { TradeModal } from './components/TradeModal';
 import {
@@ -46,6 +47,7 @@ import {
   getDebtResolutionSuggestions,
   getSpaceTradeValue,
   isBotProxiedPlayer,
+  shouldShowRentPopupForViewer,
   summarizeTradeValue,
   type LocalSeatConfig,
 } from './game/rules';
@@ -201,6 +203,7 @@ export default function App() {
   const [timerTick, setTimerTick] = useState(() => Date.now());
   const [isAnimatingMove, setIsAnimatingMove] = useState(false);
   const [debtModalOpen, setDebtModalOpen] = useState(false);
+  const [rentPopup, setRentPopup] = useState<RentPopupData | null>(null);
   const [rejoinCandidate, setRejoinCandidate] = useState<{
     session: ActiveP2PSession;
     snapshot: GameState;
@@ -221,6 +224,11 @@ export default function App() {
   const p2pRef = useRef<P2PRoomClient | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastRollWarnRef = useRef<number | null>(null);
+  const rentPopupIdRef = useRef(0);
+
+  const dismissRentPopup = useCallback(() => {
+    setRentPopup(null);
+  }, []);
 
   const finishMovement = useCallback(() => {
     if (moveTimerRef.current) {
@@ -233,7 +241,7 @@ export default function App() {
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 7800);
   }, []);
 
   const applyAction = useCallback(
@@ -276,7 +284,28 @@ export default function App() {
             ? getActivePlayer(res.state)?.id ?? ''
             : profileRef.current.id;
         for (const ev of res.events) {
-          if (ev.type === 'MORTGAGE_FORECLOSED') {
+          if (ev.type === 'RENT_PAID') {
+            if (
+              shouldShowRentPopupForViewer(
+                res.state,
+                ev.payerId,
+                ev.ownerId,
+                profileRef.current.id
+              )
+            ) {
+              rentPopupIdRef.current += 1;
+              setRentPopup({
+                id: rentPopupIdRef.current,
+                payerId: ev.payerId,
+                ownerId: ev.ownerId,
+                spaceIndex: ev.spaceIndex,
+                amount: ev.amount,
+                isFullSet: ev.isFullSet,
+                diceTotal: ev.diceTotal,
+                multiplier: ev.multiplier,
+              });
+            }
+          } else if (ev.type === 'MORTGAGE_FORECLOSED') {
             const sp = res.state.spaces[ev.spaceIndex];
             const prevOwner = res.state.players.find((p) => p.id === ev.previousOwnerId);
             if (sp) {
@@ -405,13 +434,13 @@ export default function App() {
       return;
     }
 
-    // 3. Drive active bot or bot-proxied player turn (wait for movement animations to finish)
-    if (isAnimatingMove) return;
+    // 3. Drive active bot or bot-proxied player turn (wait for movement animations & visible rent popup to finish)
+    if (isAnimatingMove || (rentPopup && !gameState.activeCard)) return;
     const ap = getActivePlayer(gameState);
     if (!ap || (!ap.isBot && !isBotProxiedPlayer(gameState, ap)) || ap.bankrupt) return;
 
     const delayMs = gameState.activeCard
-      ? 1400
+      ? 6400
       : gameState.phase === 'rolling'
         ? 950
         : 1650;
@@ -437,7 +466,7 @@ export default function App() {
     }, delayMs);
 
     return () => window.clearTimeout(tId);
-  }, [gameState, isHostClient, isAnimatingMove, applyAction]);
+  }, [gameState, isHostClient, isAnimatingMove, rentPopup, applyAction]);
 
   // Tab title notification for P2P turn changes
   useEffect(() => {
@@ -495,6 +524,7 @@ export default function App() {
       if (e.key === 'Escape') {
         if (selectedSpaceIndex !== null) setSelectedSpaceIndex(null);
         else if (tradeTarget) setTradeTarget(null);
+        else if (rentPopup) setRentPopup(null);
         return;
       }
       if (!typing && gameState.phase !== 'lobby' && (e.key === 'h' || e.key === 'H')) {
@@ -503,7 +533,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gameState.phase, selectedSpaceIndex, tradeTarget]);
+  }, [gameState.phase, selectedSpaceIndex, tradeTarget, rentPopup]);
 
   // Cleanup P2P room on unmount
   useEffect(() => {
@@ -870,6 +900,7 @@ export default function App() {
     setInP2PRoom(false);
     setSelectedSpaceIndex(null);
     setTradeTarget(null);
+    setRentPopup(null);
     setDiceStatusLabel(null);
     const nextSlug = generateRoomSlug();
     setRoomSlug(nextSlug);
@@ -1508,23 +1539,71 @@ export default function App() {
       )}
 
       {/* Card Reveal Modal (waits until piece finishes hopping; observer-aware copy) */}
-      {!isAnimatingMove && gameState.activeCard && (
-        <CardModal
-          activeCard={gameState.activeCard}
-          viewerPlayerId={
-            gameState.mode === 'local'
-              ? gameState.activeCard.playerId
-              : profile.id
-          }
-          players={gameState.players}
-          onDismiss={() =>
-            applyAction(
-              { type: 'DISMISS_CARD', playerId: actingPlayerId ?? gameState.activeCard!.playerId },
-              gameState.mode === 'p2p'
-            )
-          }
-        />
-      )}
+      {!isAnimatingMove && gameState.activeCard && (() => {
+        const cardPlayer = gameState.players.find(
+          (p) => p.id === gameState.activeCard!.playerId
+        );
+        const cardAutoCloseMs =
+          cardPlayer && (cardPlayer.isBot || isBotProxiedPlayer(gameState, cardPlayer))
+            ? 6400
+            : undefined;
+        return (
+          <CardModal
+            key={`${gameState.activeCard.playerId}-${gameState.activeCard.card.id}-${gameState.turnNumber}`}
+            activeCard={gameState.activeCard}
+            viewerPlayerId={
+              gameState.mode === 'local'
+                ? gameState.activeCard.playerId
+                : profile.id
+            }
+            players={gameState.players}
+            autoCloseMs={cardAutoCloseMs}
+            onDismiss={() =>
+              applyAction(
+                { type: 'DISMISS_CARD', playerId: actingPlayerId ?? gameState.activeCard!.playerId },
+                gameState.mode === 'p2p'
+              )
+            }
+          />
+        );
+      })()}
+
+      {/* Dramatic Rent Payment Modal (waits until piece finishes hopping & any card reveal closes) */}
+      {!isAnimatingMove && !gameState.activeCard && rentPopup && (() => {
+        const rentSpace = gameState.spaces[rentPopup.spaceIndex];
+        if (!rentSpace) return null;
+        if (
+          !shouldShowRentPopupForViewer(
+            gameState,
+            rentPopup.payerId,
+            rentPopup.ownerId,
+            profile.id
+          )
+        ) {
+          return null;
+        }
+        const payer = gameState.players.find((p) => p.id === rentPopup.payerId);
+        const owner = gameState.players.find((p) => p.id === rentPopup.ownerId);
+        const viewerId =
+          gameState.mode === 'p2p'
+            ? profile.id
+            : payer && !payer.isBot
+              ? payer.id
+              : owner && !owner.isBot
+                ? owner.id
+                : '';
+        return (
+          <RentModal
+            key={rentPopup.id}
+            data={rentPopup}
+            space={rentSpace}
+            players={gameState.players}
+            viewerPlayerId={viewerId}
+            autoCloseMs={6500}
+            onDismiss={dismissRentPopup}
+          />
+        );
+      })()}
 
       {/* Interactive Casino Dice Mini-Game (waits until piece finishes hopping) */}
       {!isAnimatingMove && gameState.pendingCasinoPlayerId && !gameState.activeCard && (() => {

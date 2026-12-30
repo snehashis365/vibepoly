@@ -34,6 +34,7 @@ import {
   isBotProxiedPlayer,
   isSkippedOfflinePlayer,
   mergeLobbyStates,
+  shouldShowRentPopupForViewer,
   summarizeTradeValue,
   validateTradeOffer,
 } from './rules';
@@ -944,4 +945,62 @@ test('human-only disconnect majority voting defaults to skip, activates Hard Bot
   assert.equal(back.connectionStatus, 'connected');
   assert.equal(isBotProxiedPlayer(state, back), false);
   assert.equal(state.disconnectPolicies?.['p4'], undefined);
+});
+
+test('landing on opponent space emits RENT_PAID when auto-paid and omits it when entering debt', () => {
+  const state = createLocalHotseatState(['Alex', 'Sam']);
+  // Give Sam the Essentials full set (Blinkit #1 and Zomato #3)
+  state.spaces[1].ownerId = 'local-p2';
+  state.spaces[3].ownerId = 'local-p2';
+  state.players[0].position = 0;
+
+  // Roll 1+2=3 to land on Zomato (full set -> 2x base rent)
+  const expectedRent = calculateRent(state, state.spaces[3], 3);
+  const res = gameReducer(state, {
+    type: 'ROLL_RESULT',
+    playerId: 'local-p1',
+    die1: 1,
+    die2: 2,
+  });
+  const rentEvent = res.events.find((e) => e.type === 'RENT_PAID');
+  assert.ok(rentEvent, 'Expected RENT_PAID event on auto-deducted landing');
+  assert.equal(rentEvent.payerId, 'local-p1');
+  assert.equal(rentEvent.ownerId, 'local-p2');
+  assert.equal(rentEvent.spaceIndex, 3);
+  assert.equal(rentEvent.amount, expectedRent);
+  assert.equal(rentEvent.isFullSet, true);
+
+  // Low-cash player lands on opponent space -> enters debt, no RENT_PAID emitted
+  const debtState = createLocalHotseatState(['Alex', 'Sam']);
+  debtState.spaces[3].ownerId = 'local-p2';
+  debtState.players[0].cash = 10;
+  debtState.players[0].position = 0;
+  const debtRes = gameReducer(debtState, {
+    type: 'ROLL_RESULT',
+    playerId: 'local-p1',
+    die1: 1,
+    die2: 2,
+  });
+  assert.equal(debtRes.state.phase, 'debt');
+  assert.equal(debtRes.events.some((e) => e.type === 'RENT_PAID'), false);
+});
+
+test('rent popup only displays to involved players and skips unrelated spectators or bot-to-bot local payments', () => {
+  const p2pState = createInitialGameState('RENTTEST', 'p2p', RULES_PRESETS.classic);
+  // In P2P, only payer and owner see the rent popup; third-party spectators do not
+  assert.equal(shouldShowRentPopupForViewer(p2pState, 'p1', 'p2', 'p1'), true);
+  assert.equal(shouldShowRentPopupForViewer(p2pState, 'p1', 'p2', 'p2'), true);
+  assert.equal(shouldShowRentPopupForViewer(p2pState, 'p1', 'p2', 'p3'), false);
+
+  const localState = createLocalHotseatState([
+    { name: 'Alex', isBot: false },
+    { name: 'Sam (Bot)', isBot: true, botDifficulty: 'hard' },
+    { name: 'Nova (Bot)', isBot: true, botDifficulty: 'hard' },
+  ]);
+  // Human payer -> Bot owner: show
+  assert.equal(shouldShowRentPopupForViewer(localState, 'local-p1', 'local-p2', 'local-p1'), true);
+  // Bot payer -> Human owner: show
+  assert.equal(shouldShowRentPopupForViewer(localState, 'local-p2', 'local-p1', 'local-p1'), true);
+  // Bot payer -> Bot owner: hide (unrelated to human player)
+  assert.equal(shouldShowRentPopupForViewer(localState, 'local-p2', 'local-p3', 'local-p1'), false);
 });

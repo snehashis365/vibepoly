@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { formatActiveCardForViewer } from '../game/rules';
 import type { ActiveCardDisplay, PlayerState } from '../game/types';
 import { SpecialTileArt } from './SpecialTileArt';
@@ -6,14 +7,29 @@ interface CardModalProps {
   activeCard: ActiveCardDisplay;
   viewerPlayerId: string;
   players: PlayerState[];
+  autoCloseMs?: number;
   onDismiss: () => void;
 }
 
-export function CardModal({ activeCard, viewerPlayerId, players, onDismiss }: CardModalProps) {
+export function CardModal({
+  activeCard,
+  viewerPlayerId,
+  players,
+  autoCloseMs,
+  onDismiss,
+}: CardModalProps) {
   const isNews = activeCard.card.deck === 'market_news';
   const accent = isNews ? '#EA580C' : '#0D9488';
   const view = formatActiveCardForViewer(activeCard, viewerPlayerId, players);
   const isPositive = Boolean(view.personalNote?.startsWith('+'));
+  const [barStarted, setBarStarted] = useState(false);
+
+  useEffect(() => {
+    setBarStarted(false);
+    if (!autoCloseMs) return;
+    const raf = window.requestAnimationFrame(() => setBarStarted(true));
+    return () => window.cancelAnimationFrame(raf);
+  }, [autoCloseMs, activeCard.card.id, activeCard.playerId]);
 
   return (
     <div
@@ -68,6 +84,18 @@ export function CardModal({ activeCard, viewerPlayerId, players, onDismiss }: Ca
             </button>
           </div>
         </div>
+        {autoCloseMs && autoCloseMs > 0 && (
+          <div className="h-1 w-full bg-[#E5DEC9] overflow-hidden">
+            <div
+              className="h-full origin-left"
+              style={{
+                backgroundColor: accent,
+                transform: barStarted ? 'scaleX(0)' : 'scaleX(1)',
+                transition: barStarted ? `transform ${autoCloseMs}ms linear` : 'none',
+              }}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

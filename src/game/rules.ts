@@ -765,6 +765,25 @@ export function formatActiveCardForViewer(
   };
 }
 
+/**
+ * Rent popups only appear to players directly involved in the payment (payer or owner).
+ * In P2P mode, unrelated third-party viewers never receive the dialog.
+ * In local mode, bot-to-bot rent payments skip the popup.
+ */
+export function shouldShowRentPopupForViewer(
+  state: Pick<GameState, 'mode' | 'players'>,
+  payerId: string,
+  ownerId: string,
+  viewerPlayerId: string
+): boolean {
+  if (state.mode === 'p2p') {
+    return viewerPlayerId === payerId || viewerPlayerId === ownerId;
+  }
+  const payer = state.players.find((p) => p.id === payerId);
+  const owner = state.players.find((p) => p.id === ownerId);
+  return Boolean((payer && !payer.isBot) || (owner && !owner.isBot));
+}
+
 export function normalizeLobbyName(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ').slice(0, 20);
 }

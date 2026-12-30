@@ -16,9 +16,11 @@ import {
   getPlayerById,
   getTakenLobbyClaims,
   getUnmortgageCost,
+  groupHasMortgaged,
   isBotProxiedPlayer,
   isSkippedOfflinePlayer,
   normalizeLobbyName,
+  ownsFullGroup,
   resolveUniqueLobbyClaim,
   validateTradeOffer,
 } from './rules';
@@ -316,7 +318,26 @@ function resolveLanding(
   const rent = calculateRent(state, space, diceTotal, rentMultiplier);
   state.phase = 'action';
   if (rent > 0) {
+    const canAutoPay = player.cash >= rent;
     chargePlayer(state, player, rent, space.ownerId, `${space.name} fee`, events, false);
+    if (canAutoPay) {
+      const isFullSet =
+        space.kind === 'property' &&
+        !!space.group &&
+        space.level === 0 &&
+        ownsFullGroup(state, space.ownerId, space.group) &&
+        !groupHasMortgaged(state, space.group);
+      events.push({
+        type: 'RENT_PAID',
+        payerId: player.id,
+        ownerId: space.ownerId,
+        spaceIndex: space.index,
+        amount: rent,
+        ...(isFullSet ? { isFullSet: true } : {}),
+        ...(space.kind === 'courier' ? { diceTotal } : {}),
+        ...(rentMultiplier > 1 ? { multiplier: rentMultiplier } : {}),
+      });
+    }
   } else {
     const reason = space.mortgaged ? 'mortgaged' : 'owner in Jail';
     pushLog(state, `No fee owed on ${space.name} (${reason}).`, 'neutral', player.accentColor);
