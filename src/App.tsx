@@ -715,6 +715,40 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
+  // Keep screen awake during an active match (mobile & laptop)
+  useEffect(() => {
+    if (
+      typeof navigator === 'undefined' ||
+      !('wakeLock' in navigator) ||
+      gameState.phase === 'lobby' ||
+      gameState.phase === 'game_over'
+    ) {
+      return;
+    }
+    let released = false;
+    let sentinel: WakeLockSentinel | null = null;
+    const acquire = async () => {
+      try {
+        if (released || document.visibilityState !== 'visible') return;
+        sentinel = await navigator.wakeLock.request('screen');
+      } catch {
+        // Ignore if unsupported or blocked by battery saver
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        void acquire();
+      }
+    };
+    void acquire();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      released = true;
+      document.removeEventListener('visibilitychange', onVis);
+      void sentinel?.release().catch(() => {});
+    };
+  }, [gameState.phase]);
+
   // Re-sync P2P state when returning to a backgrounded mobile tab
   useEffect(() => {
     const onVisible = () => {
@@ -1052,7 +1086,10 @@ export default function App() {
               );
               if (replay.ok) {
                 const localHash = await computeStateHash(stateRef.current);
-                if (replay.finalHash !== localHash) {
+                if (
+                  replay.finalHash !== localHash &&
+                  replay.finalState.stateVersion > stateRef.current.stateVersion
+                ) {
                   baseStateRef.current = notice.baseState;
                   baseHashRef.current = await computeStateHash(notice.baseState);
                   actionLogRef.current = [...notice.actionLog];
@@ -1062,8 +1099,8 @@ export default function App() {
                   showToast(
                     `Local state did not match the room — reverted to v${replay.finalState.stateVersion}`
                   );
+                  return;
                 }
-                return;
               }
             }
             client.requestMajoritySync();
