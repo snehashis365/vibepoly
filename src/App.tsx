@@ -2341,7 +2341,7 @@ export default function App() {
                 now: Date.now(),
                 queue,
               },
-              !queue
+              true
             );
             if (ok && queue) {
               showToast('Trade queued — it will auto-send when your turn starts.');
