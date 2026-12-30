@@ -96,14 +96,12 @@ export function LobbyModal({
 }: LobbyModalProps) {
   const [activeTab, setActiveTab] = useState<'local' | 'p2p' | 'cloud'>(() =>
     inP2PRoom
-      ? roomState.mode === 'cloud'
-        ? 'cloud'
-        : 'p2p'
-      : invitedCloudSlug
-        ? 'cloud'
-        : invitedSlug
-          ? 'p2p'
-          : 'local'
+      ? roomState.mode === 'p2p'
+        ? 'p2p'
+        : 'cloud'
+      : invitedSlug
+        ? 'p2p'
+        : 'cloud'
   );
   const [mobileSection, setMobileSection] = useState<'profile' | 'players' | 'rules'>('players');
   const [slugInput, setSlugInput] = useState(roomSlug);
@@ -546,20 +544,6 @@ export function LobbyModal({
                     ? 'Authoritative Cloudflare Durable Object room over WebSockets—zero NAT/relay issues, server-side dice RNG, and instant auction sequencing.'
                     : 'Enter a shared room code to join friends directly over WebRTC—or use the generated code and share the invite link once inside.'}
                 </p>
-                {activeTab === 'cloud' && (
-                  <div className="space-y-1">
-                    <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#9DA5B4]">
-                      Cloudflare Worker URL
-                    </label>
-                    <input
-                      type="text"
-                      value={cloudServerUrl}
-                      onChange={(e) => onChangeCloudServerUrl(e.target.value)}
-                      placeholder="wss://vibepoly-cloud-worker.your-subdomain.workers.dev"
-                      className="w-full bg-[#151920] border border-[#2D333D] rounded-lg px-3 py-1.5 text-[11px] font-mono text-[#F2F4F7] focus:outline-none focus:border-[#38BDF8]"
-                    />
-                  </div>
-                )}
                 <div className="flex flex-wrap gap-2">
                   <input
                     type="text"

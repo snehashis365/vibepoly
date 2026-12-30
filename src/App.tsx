@@ -1896,13 +1896,14 @@ export default function App() {
                 onClick={() => setSoundboardOpen((prev) => !prev)}
                 title="Meme Soundboard"
                 aria-label="Toggle Meme Soundboard"
-                className={`p-1 rounded-md cursor-pointer transition-colors ${
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md cursor-pointer transition-colors whitespace-nowrap ${
                   soundboardOpen
                     ? 'bg-[#D4A14A]/20 text-[#D4A14A]'
-                    : 'text-[#9DA5B4] hover:text-[#F2F4F7] hover:bg-[#212630]'
+                    : 'bg-[#212630] text-[#CBD5E1] hover:text-[#F2F4F7]'
                 }`}
               >
                 <Volume2 className="w-3.5 h-3.5" />
+                <span>Soundboard</span>
               </button>
 
               <button

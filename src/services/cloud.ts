@@ -18,7 +18,7 @@ export function getDefaultCloudServerUrl(): string {
   if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
     return 'ws://localhost:8787';
   }
-  return '';
+  return 'wss://vibepoly.snehashis-2000.workers.dev';
 }
 
 export function saveCloudServerUrl(url: string): void {
