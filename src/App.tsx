@@ -1143,28 +1143,10 @@ export default function App() {
           }
         }
         client.requestMajoritySync();
-        if (!existingSnapshot) {
-          window.setTimeout(() => {
-            if (p2pRef.current !== client) return;
-            const cur = stateRef.current;
-            if (
-              cur.phase === 'lobby' &&
-              cur.players.length === 1 &&
-              !cur.players[0].isHost &&
-              client.getConnectedPeerCount() === 0
-            ) {
-              const promoted = {
-                ...cur,
-                players: [{ ...cur.players[0], isHost: true }],
-              };
-              stateRef.current = promoted;
-              setGameState(promoted);
-            }
-          }, 1500);
-        }
       } catch {
         showToast('Could not reach WebRTC relay. You can still play Local Pass-and-Play.');
       }
+      return client;
     },
     [applyAction, reconcileOwnProfileFromState, showToast, recordMatchStart]
   );
@@ -1184,15 +1166,24 @@ export default function App() {
       }
       const slug = slugRaw.trim() || generateRoomSlug();
       setP2pSearchState({ status: 'searching', slug });
-      const found = await probeRoomLive(slug, 5500);
-      if (!found) {
-        setP2pSearchState({ status: 'not_found', slug });
-        return;
+      const client = await connectP2PRoom(slug, false);
+      const deadline = Date.now() + 6000;
+      while (Date.now() < deadline) {
+        if (p2pRef.current !== client) return;
+        if (client.getConnectedPeerCount() > 0 || stateRef.current.players.length > 1) {
+          setP2pSearchState(null);
+          return;
+        }
+        await new Promise((r) => window.setTimeout(r, 200));
       }
-      setP2pSearchState(null);
-      await connectP2PRoom(slug, false);
+      if (p2pRef.current === client && client.getConnectedPeerCount() === 0 && stateRef.current.players.length <= 1) {
+        await handleLeaveP2P();
+        setP2pSearchState({ status: 'not_found', slug });
+      } else {
+        setP2pSearchState(null);
+      }
     },
-    [connectP2PRoom]
+    [connectP2PRoom, handleLeaveP2P]
   );
 
   const handleAddBotP2P = useCallback(
