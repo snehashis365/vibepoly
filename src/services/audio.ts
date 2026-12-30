@@ -73,6 +73,7 @@ class SoundEngine {
     if (this.muted || typeof window === 'undefined') return;
     const clip = getSoundboardClip(soundId);
     if (!clip) return;
+    const resolvedUrl = new URL(clip.file, document.baseURI).href;
 
     const ctx = this.ensureContext();
     if (ctx) {
@@ -87,7 +88,7 @@ class SoundEngine {
         src.start();
         return;
       }
-      void this.loadBuffer(soundId, clip.file).then((buf) => {
+      void this.loadBuffer(soundId, resolvedUrl).then((buf) => {
         if (this.muted || !buf || !this.ctx) return;
         const src = this.ctx.createBufferSource();
         src.buffer = buf;
@@ -101,7 +102,7 @@ class SoundEngine {
     }
 
     try {
-      const audio = new Audio(clip.file);
+      const audio = new Audio(resolvedUrl);
       audio.volume = 0.72;
       void audio.play().catch(() => {});
     } catch {

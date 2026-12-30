@@ -22,7 +22,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Faaaah (Original)',
     shortLabel: 'Faaaah',
     category: 'faaaah',
-    file: '/sounds/faaaah-original.mp3',
+    file: 'sounds/faaaah-original.mp3',
     emoji: '😱',
   },
   {
@@ -30,7 +30,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Faaaah (Bass Boosted)',
     shortLabel: 'Bass Faaaah',
     category: 'faaaah',
-    file: '/sounds/faaaah-bass.mp3',
+    file: 'sounds/faaaah-bass.mp3',
     emoji: '🔊',
   },
   {
@@ -38,7 +38,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Faaaah (Slowed Reverb)',
     shortLabel: 'Slow Faaaah',
     category: 'faaaah',
-    file: '/sounds/faaaah-reverb.mp3',
+    file: 'sounds/faaaah-reverb.mp3',
     emoji: '🌊',
   },
   {
@@ -46,7 +46,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Faaaah (High Pitch)',
     shortLabel: 'High Faaaah',
     category: 'faaaah',
-    file: '/sounds/faaaah-high.mp3',
+    file: 'sounds/faaaah-high.mp3',
     emoji: '⚡',
   },
   // Trending & iconic meme clips
@@ -55,7 +55,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Windows Shutdown',
     shortLabel: 'Win Shutdown',
     category: 'meme',
-    file: '/sounds/win-shutdown.mp3',
+    file: 'sounds/win-shutdown.mp3',
     emoji: '💻',
   },
   {
@@ -63,7 +63,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Metal Pipe Falling',
     shortLabel: 'Metal Pipe',
     category: 'meme',
-    file: '/sounds/metal-pipe.mp3',
+    file: 'sounds/metal-pipe.mp3',
     emoji: '🔧',
   },
   {
@@ -71,7 +71,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Emotional Damage',
     shortLabel: 'Emotional Dmg',
     category: 'meme',
-    file: '/sounds/emotional-damage.mp3',
+    file: 'sounds/emotional-damage.mp3',
     emoji: '💔',
   },
   {
@@ -79,7 +79,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Bruh',
     shortLabel: 'Bruh',
     category: 'meme',
-    file: '/sounds/bruh.mp3',
+    file: 'sounds/bruh.mp3',
     emoji: '🗿',
   },
   {
@@ -87,7 +87,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'MLG Air Horn',
     shortLabel: 'Air Horn',
     category: 'meme',
-    file: '/sounds/air-horn.mp3',
+    file: 'sounds/air-horn.mp3',
     emoji: '📢',
   },
   {
@@ -95,7 +95,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Windows Error',
     shortLabel: 'Win Error',
     category: 'meme',
-    file: '/sounds/win-error.mp3',
+    file: 'sounds/win-error.mp3',
     emoji: '⚠️',
   },
   {
@@ -103,7 +103,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Vine Boom',
     shortLabel: 'Vine Boom',
     category: 'meme',
-    file: '/sounds/vine-boom.mp3',
+    file: 'sounds/vine-boom.mp3',
     emoji: '💥',
   },
   {
@@ -111,7 +111,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Skeleton Shield',
     shortLabel: 'Skeleton',
     category: 'meme',
-    file: '/sounds/skeleton-shield.mp3',
+    file: 'sounds/skeleton-shield.mp3',
     emoji: '💀',
   },
   {
@@ -119,7 +119,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Steam Achievement',
     shortLabel: 'Achievement',
     category: 'meme',
-    file: '/sounds/steam-achievement.mp3',
+    file: 'sounds/steam-achievement.mp3',
     emoji: '🏆',
   },
   {
@@ -127,7 +127,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Maa Ka Bhosda Aag',
     shortLabel: 'MKB Aag',
     category: 'meme',
-    file: '/sounds/maa-ka-bhosda-aag.mp3',
+    file: 'sounds/maa-ka-bhosda-aag.mp3',
     emoji: '🔥',
   },
   {
@@ -135,7 +135,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Taco Bell Bong',
     shortLabel: 'Taco Bell',
     category: 'meme',
-    file: '/sounds/taco-bell.mp3',
+    file: 'sounds/taco-bell.mp3',
     emoji: '🔔',
   },
   {
@@ -143,7 +143,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'GTA Wasted',
     shortLabel: 'GTA Wasted',
     category: 'meme',
-    file: '/sounds/gta-wasted.mp3',
+    file: 'sounds/gta-wasted.mp3',
     emoji: '🪦',
   },
   {
@@ -151,7 +151,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Huh? Cat',
     shortLabel: 'Huh Cat',
     category: 'meme',
-    file: '/sounds/huh-cat.mp3',
+    file: 'sounds/huh-cat.mp3',
     emoji: '🐱',
   },
   {
@@ -159,7 +159,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Among Us Role Reveal',
     shortLabel: 'Among Us',
     category: 'meme',
-    file: '/sounds/among-us.mp3',
+    file: 'sounds/among-us.mp3',
     emoji: '📮',
   },
   {
@@ -167,7 +167,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'Rizz',
     shortLabel: 'Rizz',
     category: 'meme',
-    file: '/sounds/rizz.mp3',
+    file: 'sounds/rizz.mp3',
     emoji: '😎',
   },
   {
@@ -175,7 +175,7 @@ export const SOUNDBOARD_CLIPS: readonly SoundboardClip[] = [
     label: 'SpongeBob Boo-Womp',
     shortLabel: 'Boo-Womp',
     category: 'meme',
-    file: '/sounds/boo-womp.mp3',
+    file: 'sounds/boo-womp.mp3',
     emoji: '🎺',
   },
 ] as const;
