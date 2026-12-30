@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Bot,
   Check,
+  Cloud,
   Copy,
   Crown,
   Lock,
@@ -45,12 +46,17 @@ interface LobbyModalProps {
   p2pStatus: P2PConnectionStatus;
   p2pPeerCount: number;
   invitedSlug: string | null;
+  invitedCloudSlug?: string | null;
   roomSlug: string;
   p2pSearchState: { status: 'searching' | 'not_found'; slug: string } | null;
+  cloudServerUrl: string;
+  onChangeCloudServerUrl: (url: string) => void;
   onClearP2PSearch: () => void;
   onUpdateProfile: (next: LocalProfile) => boolean;
   onCreateP2P: (slug: string) => void;
   onJoinP2P: (slug: string) => void;
+  onCreateCloud: (slug: string) => void;
+  onJoinCloud: (slug: string) => void;
   onLeaveP2P: () => void;
   onAddBotP2P: (difficulty: BotDifficulty) => void;
   onRemovePlayerP2P: (playerId: string) => void;
@@ -69,12 +75,17 @@ export function LobbyModal({
   p2pStatus,
   p2pPeerCount,
   invitedSlug,
+  invitedCloudSlug,
   roomSlug,
   p2pSearchState,
+  cloudServerUrl,
+  onChangeCloudServerUrl,
   onClearP2PSearch,
   onUpdateProfile,
   onCreateP2P,
   onJoinP2P,
+  onCreateCloud,
+  onJoinCloud,
   onLeaveP2P,
   onAddBotP2P,
   onRemovePlayerP2P,
@@ -83,8 +94,16 @@ export function LobbyModal({
   onStartP2P,
   onImportJson,
 }: LobbyModalProps) {
-  const [activeTab, setActiveTab] = useState<'local' | 'p2p'>(() =>
-    inP2PRoom || invitedSlug ? 'p2p' : 'local'
+  const [activeTab, setActiveTab] = useState<'local' | 'p2p' | 'cloud'>(() =>
+    inP2PRoom
+      ? roomState.mode === 'cloud'
+        ? 'cloud'
+        : 'p2p'
+      : invitedCloudSlug
+        ? 'cloud'
+        : invitedSlug
+          ? 'p2p'
+          : 'local'
   );
   const [mobileSection, setMobileSection] = useState<'profile' | 'players' | 'rules'>('players');
   const [slugInput, setSlugInput] = useState(roomSlug);
@@ -260,7 +279,10 @@ export function LobbyModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('p2p')}
+                  onClick={() => {
+                    onClearP2PSearch();
+                    setActiveTab('p2p');
+                  }}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
                     activeTab === 'p2p'
                       ? 'bg-[#D4A14A] text-[#16191F]'
@@ -269,6 +291,21 @@ export function LobbyModal({
                 >
                   <Users className="w-3.5 h-3.5" />
                   <span>Online P2P</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearP2PSearch();
+                    setActiveTab('cloud');
+                  }}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                    activeTab === 'cloud'
+                      ? 'bg-[#38BDF8] text-[#0F172A]'
+                      : 'text-[#9DA5B4] hover:text-[#F2F4F7]'
+                  }`}
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>Cloud Hosted</span>
                 </button>
               </div>
             )}
@@ -289,11 +326,15 @@ export function LobbyModal({
           </div>
         </div>
 
-        {/* Invited banner when opening #room=<slug> */}
-        {!inP2PRoom && invitedSlug && activeTab === 'p2p' && (
+        {/* Invited banner when opening #room=<slug> or #cloud=<slug> */}
+        {!inP2PRoom && ((invitedSlug && activeTab === 'p2p') || (invitedCloudSlug && activeTab === 'cloud')) && (
           <div className="px-6 py-2.5 bg-[#1C2433] border-b border-[#3B82F6]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="text-[#BFDBFE]">
-              Invited to private room <strong className="font-mono text-[#F2F4F7]">#{invitedSlug}</strong>. Pick your name &amp; piece below, then click Join Room.
+              Invited to {activeTab === 'cloud' ? 'Cloud Hosted' : 'private P2P'} room{' '}
+              <strong className="font-mono text-[#F2F4F7]">
+                #{activeTab === 'cloud' ? invitedCloudSlug : invitedSlug}
+              </strong>
+              . Pick your name &amp; piece below, then click Join Room.
             </span>
           </div>
         )}
@@ -493,14 +534,32 @@ export function LobbyModal({
                   </div>
                 )}
               </div>
-            ) : activeTab === 'p2p' ? (
+            ) : activeTab === 'p2p' || activeTab === 'cloud' ? (
               <div className={`${mobileSection === 'players' ? 'block' : 'hidden md:block'} space-y-3 bg-[#1B2029] p-4 rounded-xl border border-[#2D333D]`}>
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#D4A14A]">
-                  Create or Join Private Room
+                  {activeTab === 'cloud'
+                    ? 'Create or Join Cloud Hosted Room'
+                    : 'Create or Join Private Room'}
                 </div>
                 <p className="text-xs text-[#9DA5B4]">
-                  Enter a shared room code to join friends directly over WebRTC—or use the generated code and share the invite link once inside.
+                  {activeTab === 'cloud'
+                    ? 'Authoritative Cloudflare Durable Object room over WebSockets—zero NAT/relay issues, server-side dice RNG, and instant auction sequencing.'
+                    : 'Enter a shared room code to join friends directly over WebRTC—or use the generated code and share the invite link once inside.'}
                 </p>
+                {activeTab === 'cloud' && (
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#9DA5B4]">
+                      Cloudflare Worker URL
+                    </label>
+                    <input
+                      type="text"
+                      value={cloudServerUrl}
+                      onChange={(e) => onChangeCloudServerUrl(e.target.value)}
+                      placeholder="wss://vibepoly-cloud-worker.your-subdomain.workers.dev"
+                      className="w-full bg-[#151920] border border-[#2D333D] rounded-lg px-3 py-1.5 text-[11px] font-mono text-[#F2F4F7] focus:outline-none focus:border-[#38BDF8]"
+                    />
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <input
                     type="text"
@@ -516,7 +575,11 @@ export function LobbyModal({
                   <button
                     type="button"
                     disabled={p2pSearchState?.status === 'searching'}
-                    onClick={() => onCreateP2P(slugInput || roomSlug)}
+                    onClick={() =>
+                      activeTab === 'cloud'
+                        ? onCreateCloud(slugInput || roomSlug)
+                        : onCreateP2P(slugInput || roomSlug)
+                    }
                     className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-50 cursor-pointer whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -525,7 +588,11 @@ export function LobbyModal({
                   <button
                     type="button"
                     disabled={p2pSearchState?.status === 'searching'}
-                    onClick={() => onJoinP2P(slugInput || roomSlug)}
+                    onClick={() =>
+                      activeTab === 'cloud'
+                        ? onJoinCloud(slugInput || roomSlug)
+                        : onJoinP2P(slugInput || roomSlug)
+                    }
                     className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-[#262C38] text-[#F2F4F7] border border-[#3B4354] hover:border-[#D4A14A] disabled:opacity-50 cursor-pointer whitespace-nowrap"
                   >
                     <Users className="w-3.5 h-3.5" />
@@ -1025,12 +1092,16 @@ export function LobbyModal({
               : 'Drag to orbit · Scroll to zoom · Click any 3D tile for deed details · Press H to hide HUD'}
           </span>
           {!inP2PRoom ? (
-            activeTab === 'p2p' ? (
+            activeTab === 'p2p' || activeTab === 'cloud' ? (
               <div className="flex w-full md:w-auto gap-2">
                 <button
                   type="button"
                   disabled={p2pSearchState?.status === 'searching'}
-                  onClick={() => onCreateP2P(slugInput || roomSlug)}
+                  onClick={() =>
+                    activeTab === 'cloud'
+                      ? onCreateCloud(slugInput || roomSlug)
+                      : onCreateP2P(slugInput || roomSlug)
+                  }
                   className="flex-1 md:flex-initial min-h-[44px] md:min-h-0 flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
@@ -1039,7 +1110,11 @@ export function LobbyModal({
                 <button
                   type="button"
                   disabled={p2pSearchState?.status === 'searching'}
-                  onClick={() => onJoinP2P(slugInput || roomSlug)}
+                  onClick={() =>
+                    activeTab === 'cloud'
+                      ? onJoinCloud(slugInput || roomSlug)
+                      : onJoinP2P(slugInput || roomSlug)
+                  }
                   className="flex-1 md:flex-initial min-h-[44px] md:min-h-0 flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-sm font-bold bg-[#262C38] text-[#F2F4F7] border border-[#3B4354] hover:border-[#D4A14A] disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   <Users className="w-4 h-4" />
@@ -1073,7 +1148,7 @@ export function LobbyModal({
                   ? 'Waiting for host…'
                   : roomState.players.length < 2
                     ? 'Need 2+ players'
-                    : `Start P2P Match (${roomState.players.length})`}
+                    : `Start ${roomState.mode === 'cloud' ? 'Cloud' : 'P2P'} Match (${roomState.players.length})`}
               </span>
             </button>
           )}

@@ -227,9 +227,15 @@ export function getRoomIdFromHash(): string | null {
   return match ? match[1] : null;
 }
 
-export function setRoomHash(roomId: string): void {
+export function getCloudRoomIdFromHash(): string | null {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.hash.match(/cloud=([a-zA-Z0-9_-]{3,40})/);
+  return match ? match[1] : null;
+}
+
+export function setRoomHash(roomId: string, kind: 'room' | 'cloud' = 'room'): void {
   if (typeof window === 'undefined') return;
-  const next = `#room=${encodeURIComponent(roomId)}`;
+  const next = `#${kind}=${encodeURIComponent(roomId)}`;
   if (window.location.hash !== next) {
     window.history.replaceState(null, '', next);
   }

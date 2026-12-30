@@ -22,6 +22,7 @@ import {
   getUnmortgageCost,
   groupHasMortgaged,
   isBotProxiedPlayer,
+  isNetworkMode,
   isSkippedOfflinePlayer,
   normalizeLobbyName,
   ownsFullGroup,
@@ -804,7 +805,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
     case 'UPDATE_HOUSE_RULES': {
       if (state.phase !== 'lobby') return fail(inputState, 'Rules locked once match starts.');
       const actor = getPlayerById(state, action.playerId);
-      if (actor && !actor.isHost && state.mode === 'p2p') {
+      if (actor && !actor.isHost && isNetworkMode(state.mode)) {
         return fail(inputState, 'Only the host can change house rules.');
       }
       state.houseRules = { ...state.houseRules, ...action.rules };
@@ -857,7 +858,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       if (state.phase !== 'lobby') return fail(inputState, 'Game already started.');
       if (state.players.length < 2) return fail(inputState, 'Need at least 2 players to start.');
       const actor = getPlayerById(state, action.playerId);
-      if (actor && !actor.isHost && state.mode === 'p2p') {
+      if (actor && !actor.isHost && isNetworkMode(state.mode)) {
         return fail(inputState, 'Only the host can start the game.');
       }
       const seed = action.seed ?? deriveSyncHashSeed(`${state.roomId}-${action.now ?? 1}`);

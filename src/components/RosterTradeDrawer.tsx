@@ -1,5 +1,5 @@
 import { ArrowLeftRight, ChevronLeft, ChevronRight, Clock, Pencil, Trash2, X } from 'lucide-react';
-import { formatMoney, getActivePlayer, getDisconnectPolicy } from '../game/rules';
+import { formatMoney, getActivePlayer, getDisconnectPolicy, isNetworkMode } from '../game/rules';
 import type { DisconnectPolicy, GameState, TradeOffer } from '../game/types';
 
 interface RosterTradeDrawerProps {
@@ -88,7 +88,7 @@ export function RosterTradeDrawer({
             state.phase !== 'game_over';
 
           const isOffline =
-            state.mode === 'p2p' &&
+            isNetworkMode(state.mode) &&
             !p.isBot &&
             !p.bankrupt &&
             p.connectionStatus !== 'connected';
@@ -128,7 +128,7 @@ export function RosterTradeDrawer({
                           {p.botDifficulty ?? 'med'}
                         </span>
                       )}
-                      {state.mode === 'p2p' && !p.isBot && (
+                      {isNetworkMode(state.mode) && !p.isBot && (
                         <span
                           className="w-1.5 h-1.5 rounded-full shrink-0"
                           style={{

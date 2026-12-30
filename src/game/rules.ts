@@ -663,18 +663,22 @@ export function getDisconnectPolicy(state: GameState, playerId: string): 'skip' 
   return state.disconnectPolicies?.[playerId] ?? 'skip';
 }
 
-/** Returns true if a player is currently offline in P2P and has bot proxy enabled via majority vote. */
+export function isNetworkMode(mode: GameState['mode']): boolean {
+  return mode === 'p2p' || mode === 'cloud';
+}
+
+/** Returns true if a player is currently offline in multiplayer and has bot proxy enabled via majority vote. */
 export function isBotProxiedPlayer(state: GameState, player: PlayerState | null | undefined): boolean {
   if (!player || player.bankrupt || player.isBot) return false;
-  if (state.mode !== 'p2p') return false;
+  if (!isNetworkMode(state.mode)) return false;
   const offline = player.connectionStatus === 'offline' || player.connectionStatus === 'reconnecting';
   return offline && getDisconnectPolicy(state, player.id) === 'bot_proxy';
 }
 
-/** Returns true if a player is offline in P2P and should be skipped while waiting for vote or reconnect. */
+/** Returns true if a player is offline in multiplayer and should be skipped while waiting for vote or reconnect. */
 export function isSkippedOfflinePlayer(state: GameState, player: PlayerState | null | undefined): boolean {
   if (!player || player.bankrupt || player.isBot) return false;
-  if (state.mode !== 'p2p') return false;
+  if (!isNetworkMode(state.mode)) return false;
   const offline = player.connectionStatus === 'offline' || player.connectionStatus === 'reconnecting';
   return offline && getDisconnectPolicy(state, player.id) !== 'bot_proxy';
 }
@@ -838,7 +842,7 @@ export function shouldShowRentPopupForViewer(
   ownerId: string,
   viewerPlayerId: string
 ): boolean {
-  if (state.mode === 'p2p') {
+  if (isNetworkMode(state.mode)) {
     return viewerPlayerId === payerId || viewerPlayerId === ownerId;
   }
   const payer = state.players.find((p) => p.id === payerId);

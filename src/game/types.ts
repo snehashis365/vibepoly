@@ -57,7 +57,7 @@ export interface ActionEnvelope {
   nextHash: string;
 }
 
-export type GameMode = 'local' | 'p2p';
+export type GameMode = 'local' | 'p2p' | 'cloud';
 export type BotDifficulty = 'easy' | 'medium' | 'hard';
 
 export interface SpaceDef {

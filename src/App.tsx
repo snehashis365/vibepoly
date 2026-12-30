@@ -55,6 +55,7 @@ import {
   getDebtResolutionSuggestions,
   getSpaceTradeValue,
   isBotProxiedPlayer,
+  isNetworkMode,
   shouldShowRentPopupForViewer,
   splitEventsForDialogDelay,
   summarizeTradeValue,
@@ -87,6 +88,11 @@ import type {
 } from './game/types';
 import { soundEngine } from './services/audio';
 import {
+  CloudRoomClient,
+  getDefaultCloudServerUrl,
+  saveCloudServerUrl,
+} from './services/cloud';
+import {
   P2PRoomClient,
   probeRoomLive,
   type P2PConnectionStatus,
@@ -94,6 +100,7 @@ import {
 import {
   clearActiveP2PSession,
   exportGameJson,
+  getCloudRoomIdFromHash,
   getRoomIdFromHash,
   loadActiveP2PSession,
   loadGraphicsTier,
@@ -206,7 +213,11 @@ function buildInitialState(profile: LocalProfile, initialSlug: string, autoStart
 export default function App() {
   const initialProfile = useMemo(() => loadLocalProfile(), []);
   const initialHashRoom = useMemo(() => getRoomIdFromHash(), []);
-  const initialRoomSlug = useMemo(() => initialHashRoom ?? generateRoomSlug(), [initialHashRoom]);
+  const initialHashCloud = useMemo(() => getCloudRoomIdFromHash(), []);
+  const initialRoomSlug = useMemo(
+    () => initialHashRoom ?? initialHashCloud ?? generateRoomSlug(),
+    [initialHashRoom, initialHashCloud]
+  );
   const isAutoStart = useMemo(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('autostart') === '1';
@@ -281,6 +292,7 @@ export default function App() {
     status: 'searching' | 'not_found';
     slug: string;
   } | null>(null);
+  const [cloudServerUrl, setCloudServerUrl] = useState(() => getDefaultCloudServerUrl());
 
   const stateRef = useRef<GameState>(gameState);
   stateRef.current = gameState;
@@ -296,6 +308,7 @@ export default function App() {
   const moveTimerRef = useRef<number | null>(null);
   const pendingRedirectRef = useRef<GameEvent[] | null>(null);
   const p2pRef = useRef<P2PRoomClient | null>(null);
+  const cloudRef = useRef<CloudRoomClient | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastRollWarnRef = useRef<number | null>(null);
   const rentPopupIdRef = useRef(0);
@@ -462,10 +475,104 @@ export default function App() {
 
       if (broadcast && res.state.mode === 'p2p' && p2pRef.current) {
         p2pRef.current.broadcastAction(action, prevState, res.state);
+      } else if (broadcast && res.state.mode === 'cloud' && cloudRef.current) {
+        cloudRef.current.sendAction(action);
       }
       return true;
     },
     [showToast, recordMatchStart]
+  );
+
+  const applyServerState = useCallback(
+    (nextState: GameState, events: GameEvent[]) => {
+      const prevState = stateRef.current;
+      stateRef.current = nextState;
+      setGameState(nextState);
+
+      if (events.some((e) => e.type === 'DICE_ROLLED')) {
+        setDiceStatusLabel(null);
+      }
+      if (prevState.activeCard && !nextState.activeCard && pendingRedirectRef.current) {
+        const deferred = [...pendingRedirectRef.current, ...events];
+        pendingRedirectRef.current = null;
+        setHeldTokenPositions({});
+        playEventSounds(deferred);
+        const meme = resolveEventMemeClip(deferred, nextState.eventSounds);
+        if (meme) setPendingMemeClip(meme);
+        setEventBatch((prev) => ({ events: deferred, version: prev.version + 1 }));
+      } else if (events.length > 0) {
+        const { immediateEvents, deferredMoveEvents, heldPositions } =
+          splitEventsForDialogDelay(events);
+        if (deferredMoveEvents.length > 0) {
+          pendingRedirectRef.current = deferredMoveEvents;
+          setHeldTokenPositions(heldPositions);
+        }
+        playEventSounds(immediateEvents);
+        const meme = resolveEventMemeClip(immediateEvents, nextState.eventSounds);
+        if (meme) setPendingMemeClip(meme);
+        setEventBatch((prev) => ({ events: immediateEvents, version: prev.version + 1 }));
+
+        const hasMove = immediateEvents.some(
+          (e) => e.type === 'DICE_ROLLED' || e.type === 'TOKEN_MOVED'
+        );
+        if (hasMove) {
+          const hopSteps = immediateEvents.reduce(
+            (sum, e) => (e.type === 'TOKEN_MOVED' ? sum + e.path.length : sum),
+            0
+          );
+          const hasDice = immediateEvents.some((e) => e.type === 'DICE_ROLLED');
+          const fallbackMs = show3DRef.current
+            ? Math.min(4800, (hasDice ? 1200 : 120) + hopSteps * 180 + 450)
+            : Math.min(900, 120 + hopSteps * 45);
+          setIsAnimatingMove(true);
+          if (moveTimerRef.current) window.clearTimeout(moveTimerRef.current);
+          moveTimerRef.current = window.setTimeout(() => {
+            moveTimerRef.current = null;
+            setIsAnimatingMove(false);
+          }, fallbackMs);
+        }
+
+        for (const ev of events) {
+          if (ev.type === 'RENT_PAID') {
+            if (
+              shouldShowRentPopupForViewer(
+                nextState,
+                ev.payerId,
+                ev.ownerId,
+                profileRef.current.id
+              )
+            ) {
+              rentPopupIdRef.current += 1;
+              setRentPopup({
+                id: rentPopupIdRef.current,
+                payerId: ev.payerId,
+                ownerId: ev.ownerId,
+                spaceIndex: ev.spaceIndex,
+                amount: ev.amount,
+                isFullSet: ev.isFullSet,
+                diceTotal: ev.diceTotal,
+                multiplier: ev.multiplier,
+              });
+            }
+          } else if (ev.type === 'MORTGAGE_FORECLOSED') {
+            const sp = nextState.spaces[ev.spaceIndex];
+            const prevOwner = nextState.players.find((p) => p.id === ev.previousOwnerId);
+            if (sp) {
+              showToast(
+                ev.previousOwnerId === profileRef.current.id
+                  ? `Your ${sp.name} reverted to the bank.`
+                  : `${prevOwner?.name ?? 'Player'}'s ${sp.name} reverted to the bank.`
+              );
+            }
+          }
+        }
+      }
+
+      if (nextState.phase !== 'lobby') {
+        saveGameSnapshot(nextState);
+      }
+    },
+    [showToast]
   );
 
   // Mirror phase to document.body.dataset.state
@@ -527,11 +634,12 @@ export default function App() {
     };
   }, [isAutoStart]);
 
-  // Bot automation driver (bots + majority-voted Hard Bot proxy for offline players; host-driven in P2P)
+  // Bot automation driver (bots + majority-voted Hard Bot proxy; Cloud DO runs its own alarms)
   useEffect(() => {
     if (
       gameState.phase === 'lobby' ||
       gameState.phase === 'game_over' ||
+      gameState.mode === 'cloud' ||
       !isHostClient
     ) {
       return;
@@ -631,18 +739,19 @@ export default function App() {
 
   // Tab title notification for P2P turn changes
   useEffect(() => {
-    if (gameState.mode === 'p2p' && isMyTurn) {
+    if (isNetworkMode(gameState.mode) && isMyTurn) {
       document.title = '[YOUR TURN] VibePoly 3D';
     } else {
       document.title = 'VibePoly 3D';
     }
   }, [gameState.mode, isMyTurn]);
 
-  // Turn timer tick & automatic timeout
+  // Turn timer tick & automatic timeout (Cloud mode runs its own DO alarms)
   useEffect(() => {
     if (
       gameState.phase === 'lobby' ||
       gameState.phase === 'game_over' ||
+      gameState.mode === 'cloud' ||
       !gameState.turnDeadline
     ) {
       return;
@@ -856,6 +965,7 @@ export default function App() {
       setProfile(next);
       saveLocalProfile(next);
       p2pRef.current?.updateProfile(next);
+      cloudRef.current?.updateProfile(next);
       return true;
     },
     [inP2PRoom, applyAction]
@@ -866,6 +976,10 @@ export default function App() {
       applyAction({ type: 'LEAVE_LOBBY', playerId: profileRef.current.id }, true);
       await p2pRef.current.leave();
       p2pRef.current = null;
+    }
+    if (cloudRef.current) {
+      await cloudRef.current.leave();
+      cloudRef.current = null;
     }
     isReconnectingRef.current = false;
     clearActiveP2PSession();
@@ -1264,6 +1378,84 @@ export default function App() {
     [connectP2PRoom, handleLeaveP2P]
   );
 
+  const connectCloudRoom = useCallback(
+    async (slugRaw: string, isCreator: boolean) => {
+      const serverUrl = cloudServerUrl.trim();
+      if (!serverUrl) {
+        showToast('Enter your Cloudflare Worker URL first (or set VITE_CLOUD_WS_URL).');
+        return;
+      }
+      const slug = slugRaw.trim() || generateRoomSlug();
+      if (p2pRef.current) {
+        await p2pRef.current.leave();
+        p2pRef.current = null;
+      }
+      if (cloudRef.current) {
+        await cloudRef.current.leave();
+        cloudRef.current = null;
+      }
+      if (!isCreator) {
+        setP2pSearchState({ status: 'searching', slug });
+      } else {
+        setP2pSearchState(null);
+      }
+
+      const client = new CloudRoomClient(slug, serverUrl, profileRef.current, {
+        onState: (nextState, events) => {
+          applyServerState(nextState, events);
+          reconcileOwnProfileFromState(nextState);
+        },
+        onSoundboard: (msg) => {
+          soundEngine.playSoundboardClip(msg.soundId);
+          const clip = getSoundboardClip(msg.soundId);
+          if (clip) {
+            setLastSoundBanner({ senderName: msg.senderName, label: clip.shortLabel, ts: msg.ts });
+            showToast(`${clip.emoji} ${msg.senderName}: ${clip.label}`);
+          }
+        },
+        onStatusChange: (status, count) => {
+          setP2pStatus(status);
+          setP2pPeerCount(count);
+        },
+        onError: (msg) => showToast(msg),
+      });
+      cloudRef.current = client;
+
+      const res = await client.connect(isCreator);
+      if (!res.ok) {
+        cloudRef.current = null;
+        if (res.reason === 'not_found') {
+          setP2pSearchState({ status: 'not_found', slug });
+        } else {
+          setP2pSearchState(null);
+          showToast('Could not reach Cloudflare Worker WebSocket.');
+        }
+        return;
+      }
+
+      setP2pSearchState(null);
+      setRoomSlug(slug);
+      setRoomHash(slug, 'cloud');
+      setRejoinCandidate(null);
+      setInP2PRoom(true);
+    },
+    [cloudServerUrl, showToast, applyServerState, reconcileOwnProfileFromState]
+  );
+
+  const handleCreateCloud = useCallback(
+    (slugRaw: string) => {
+      void connectCloudRoom(slugRaw, true);
+    },
+    [connectCloudRoom]
+  );
+
+  const handleJoinCloud = useCallback(
+    (slugRaw: string) => {
+      void connectCloudRoom(slugRaw, false);
+    },
+    [connectCloudRoom]
+  );
+
   const handleAddBotP2P = useCallback(
     (difficulty: BotDifficulty) => {
       const cur = stateRef.current;
@@ -1337,6 +1529,12 @@ export default function App() {
     const ap = getActivePlayer(cur);
     if (!ap) return;
 
+    if (cur.mode === 'cloud' && cloudRef.current) {
+      setDiceStatusLabel('Rolling on server…');
+      cloudRef.current.requestRoll(ap.id);
+      return;
+    }
+
     if (cur.mode === 'p2p' && p2pRef.current) {
       void p2pRef.current.startCommitRevealRoll(ap.id);
       return;
@@ -1387,6 +1585,8 @@ export default function App() {
       setLastSoundBanner({ senderName, label: clip.shortLabel, ts: now });
       if (gameState.mode === 'p2p') {
         p2pRef.current?.broadcastSoundboard(soundId, profileRef.current.id, senderName);
+      } else if (gameState.mode === 'cloud') {
+        cloudRef.current?.broadcastSoundboard(soundId, profileRef.current.id, senderName);
       }
     },
     [soundCooldownUntil, gameState.mode]
@@ -1442,7 +1642,8 @@ export default function App() {
   );
 
   const handleCopyInvite = useCallback(() => {
-    const url = `${window.location.origin}${window.location.pathname}#room=${encodeURIComponent(roomSlug)}`;
+    const kind = stateRef.current.mode === 'cloud' ? 'cloud' : 'room';
+    const url = `${window.location.origin}${window.location.pathname}#${kind}=${encodeURIComponent(roomSlug)}`;
     navigator.clipboard?.writeText(url).catch(() => {});
     setCopiedInvite(true);
     window.setTimeout(() => setCopiedInvite(false), 1800);
@@ -1452,6 +1653,10 @@ export default function App() {
     if (p2pRef.current) {
       await p2pRef.current.leave();
       p2pRef.current = null;
+    }
+    if (cloudRef.current) {
+      await cloudRef.current.leave();
+      cloudRef.current = null;
     }
     isReconnectingRef.current = false;
     clearActiveP2PSession();
@@ -1584,12 +1789,20 @@ export default function App() {
           p2pStatus={p2pStatus}
           p2pPeerCount={p2pPeerCount}
           invitedSlug={initialHashRoom}
+          invitedCloudSlug={initialHashCloud}
           roomSlug={roomSlug}
           p2pSearchState={p2pSearchState}
+          cloudServerUrl={cloudServerUrl}
+          onChangeCloudServerUrl={(url) => {
+            setCloudServerUrl(url);
+            saveCloudServerUrl(url);
+          }}
           onClearP2PSearch={() => setP2pSearchState(null)}
           onUpdateProfile={handleUpdateProfile}
           onCreateP2P={handleCreateP2P}
           onJoinP2P={(slug) => void handleJoinP2P(slug)}
+          onCreateCloud={handleCreateCloud}
+          onJoinCloud={handleJoinCloud}
           onLeaveP2P={() => void handleLeaveP2P()}
           onAddBotP2P={handleAddBotP2P}
           onRemovePlayerP2P={handleRemovePlayerP2P}
@@ -1663,7 +1876,7 @@ export default function App() {
                 </span>
               )}
 
-              {gameState.mode === 'p2p' && (
+              {isNetworkMode(gameState.mode) && (
                 <button
                   type="button"
                   onClick={handleCopyInvite}
@@ -1829,7 +2042,7 @@ export default function App() {
           )}
 
           {/* Disconnect Policy Majority Vote Banner */}
-          {!hudHidden && gameState.mode === 'p2p' && gameState.activeDisconnectVote && (() => {
+          {!hudHidden && isNetworkMode(gameState.mode) && gameState.activeDisconnectVote && (() => {
             const vote = gameState.activeDisconnectVote;
             const target = gameState.players.find((p) => p.id === vote.targetPlayerId);
             const voters = getConnectedHumanVoterIds(gameState, vote.targetPlayerId);
@@ -2215,7 +2428,7 @@ export default function App() {
             onDismiss={() =>
               applyAction(
                 { type: 'DISMISS_CARD', playerId: actingPlayerId ?? gameState.activeCard!.playerId },
-                gameState.mode === 'p2p'
+                isNetworkMode(gameState.mode)
               )
             }
           />
@@ -2239,7 +2452,7 @@ export default function App() {
         const payer = gameState.players.find((p) => p.id === rentPopup.payerId);
         const owner = gameState.players.find((p) => p.id === rentPopup.ownerId);
         const viewerId =
-          gameState.mode === 'p2p'
+          isNetworkMode(gameState.mode)
             ? profile.id
             : payer && !payer.isBot
               ? payer.id
@@ -2283,7 +2496,7 @@ export default function App() {
                   rolledDie,
                   now: Date.now(),
                 },
-                gameState.mode === 'p2p'
+                isNetworkMode(gameState.mode)
               );
               if (ok) {
                 const won = chosenNumbers.includes(rolledDie);
@@ -2299,7 +2512,7 @@ export default function App() {
             onSkip={() =>
               applyAction(
                 { type: 'SKIP_CASINO', playerId: casinoPlayer.id },
-                gameState.mode === 'p2p'
+                isNetworkMode(gameState.mode)
               )
             }
           />

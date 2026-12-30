@@ -1,0 +1,12 @@
+name = "vibepoly"
+main = "src/index.ts"
+compatibility_date = "2025-04-10"
+
+[durable_objects]
+bindings = [
+  { name = "ROOMS", class_name = "VibePolyRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["VibePolyRoom"]
