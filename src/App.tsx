@@ -8,6 +8,7 @@ import {
   RotateCcw,
   Sparkles,
   Trophy,
+  Volume2,
   X,
 } from 'lucide-react';
 import { AssetsDrawer } from './components/AssetsDrawer';
@@ -23,6 +24,7 @@ import { DeedModal } from './components/DeedModal';
 import { LobbyModal } from './components/LobbyModal';
 import { MobileFocusSpaceCard } from './components/MobileFocusSpaceCard';
 import { RentModal, type RentPopupData } from './components/RentModal';
+import { SoundboardPane } from './components/SoundboardPane';
 import { RosterTradeDrawer } from './components/RosterTradeDrawer';
 import { TradeModal } from './components/TradeModal';
 import {
@@ -53,6 +55,13 @@ import {
   summarizeTradeValue,
   type LocalSeatConfig,
 } from './game/rules';
+import {
+  DEFAULT_MATCH_EVENT_SOUNDS,
+  getSoundboardClip,
+  SOUNDBOARD_COOLDOWN_MS,
+  type EventSoundSlot,
+  type MatchEventSounds,
+} from './game/soundboardData';
 import type {
   BotDifficulty,
   CameraPreset,
@@ -88,6 +97,32 @@ import {
 } from './services/profile';
 
 const DEFAULT_NAMES = ['Alex', 'Sam', 'Maya', 'Jordan'];
+
+function resolveEventMemeClip(
+  events: GameEvent[],
+  eventSounds?: MatchEventSounds
+): { clipId: string; waitForRentModal: boolean } | null {
+  if (!soundEngine.isPenaltySoundEnabled()) return null;
+  const resolved = { ...DEFAULT_MATCH_EVENT_SOUNDS, ...eventSounds };
+  const hasBankrupt = events.some((e) => e.type === 'PLAYER_BANKRUPT');
+  const hasHeavyRent = events.some((e) => e.type === 'RENT_PAID' && e.amount >= 1000);
+  const hasLightRent = events.some((e) => e.type === 'RENT_PAID' && e.amount < 1000);
+  const hasPenalty = events.some((e) => e.type === 'PLAYER_AUDITED' || e.type === 'PENALTY_HIT');
+
+  if (hasBankrupt) {
+    return { clipId: resolved.bankrupt, waitForRentModal: false };
+  }
+  if (hasHeavyRent) {
+    return { clipId: resolved.heavyRent, waitForRentModal: true };
+  }
+  if (hasLightRent) {
+    return { clipId: resolved.lightRent, waitForRentModal: true };
+  }
+  if (hasPenalty) {
+    return { clipId: resolved.penalty, waitForRentModal: false };
+  }
+  return null;
+}
 
 function playEventSounds(events: GameEvent[]) {
   let hops = 0;
@@ -185,6 +220,20 @@ export default function App() {
   const [webglLost, setWebglLost] = useState(false);
   const [muted, setMuted] = useState(false);
   const [hudHidden, setHudHidden] = useState(false);
+  const [soundboardOpen, setSoundboardOpen] = useState(false);
+  const [soundCooldownUntil, setSoundCooldownUntil] = useState(0);
+  const [penaltySoundEnabled, setPenaltySoundEnabled] = useState(() =>
+    soundEngine.isPenaltySoundEnabled()
+  );
+  const [lastSoundBanner, setLastSoundBanner] = useState<{
+    senderName: string;
+    label: string;
+    ts: number;
+  } | null>(null);
+  const [pendingMemeClip, setPendingMemeClip] = useState<{
+    clipId: string;
+    waitForRentModal: boolean;
+  } | null>(null);
 
   const [assetsOpen, setAssetsOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1200 : false
@@ -263,6 +312,8 @@ export default function App() {
         pendingRedirectRef.current = null;
         setHeldTokenPositions({});
         playEventSounds(deferred);
+        const meme = resolveEventMemeClip(deferred, res.state.eventSounds);
+        if (meme) setPendingMemeClip(meme);
         setEventBatch((prev) => ({ events: deferred, version: prev.version + 1 }));
         const hopSteps = deferred.reduce(
           (sum, e) => (e.type === 'TOKEN_MOVED' ? sum + e.path.length : sum),
@@ -285,6 +336,8 @@ export default function App() {
           setHeldTokenPositions(heldPositions);
         }
         playEventSounds(immediateEvents);
+        const meme = resolveEventMemeClip(immediateEvents, res.state.eventSounds);
+        if (meme) setPendingMemeClip(meme);
         setEventBatch((prev) => ({ events: immediateEvents, version: prev.version + 1 }));
 
         // Gate post-roll modals & prompts until dice tumble + initial piece hop complete
@@ -403,6 +456,15 @@ export default function App() {
       setDebtModalOpen(false);
     }
   }, [gameState.phase, isAnimatingMove]);
+
+  // Play queued event meme sound only once movement finishes and the target dialog is visible
+  useEffect(() => {
+    if (!pendingMemeClip || isAnimatingMove) return;
+    if (pendingMemeClip.waitForRentModal && gameState.activeCard) return;
+    if (gameState.phase === 'debt' && !debtModalOpen) return;
+    soundEngine.playSoundboardClip(pendingMemeClip.clipId);
+    setPendingMemeClip(null);
+  }, [pendingMemeClip, isAnimatingMove, gameState.activeCard, gameState.phase, debtModalOpen]);
 
   // Silently probe localStorage's last active P2P session on startup (works for base URL & #room= link)
   useEffect(() => {
@@ -778,6 +840,14 @@ export default function App() {
           setP2pPeerCount(count);
         },
         onDicePhase: (label) => setDiceStatusLabel(label),
+        onSoundboard: (msg) => {
+          soundEngine.playSoundboardClip(msg.soundId);
+          const clip = getSoundboardClip(msg.soundId);
+          if (clip) {
+            setLastSoundBanner({ senderName: msg.senderName, label: clip.shortLabel, ts: msg.ts });
+            showToast(`${clip.emoji} ${msg.senderName}: ${clip.label}`);
+          }
+        },
         onError: (msg) => showToast(`P2P: ${msg}`),
         shouldAnnounceReconnect: () => isReconnectingRef.current,
       });
@@ -926,6 +996,43 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const handleTogglePenaltySound = useCallback(() => {
+    setPenaltySoundEnabled((prev) => {
+      const next = !prev;
+      soundEngine.setPenaltySoundEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const handlePlaySoundboard = useCallback(
+    (soundId: string) => {
+      const now = Date.now();
+      if (now < soundCooldownUntil) return;
+      const clip = getSoundboardClip(soundId);
+      if (!clip) return;
+      setSoundCooldownUntil(now + SOUNDBOARD_COOLDOWN_MS);
+      soundEngine.playSoundboardClip(soundId);
+      const senderName = profileRef.current.name || 'Player';
+      setLastSoundBanner({ senderName, label: clip.shortLabel, ts: now });
+      if (gameState.mode === 'p2p') {
+        p2pRef.current?.broadcastSoundboard(soundId, profileRef.current.id, senderName);
+      }
+    },
+    [soundCooldownUntil, gameState.mode]
+  );
+
+  const handleSetEventSound = useCallback(
+    (slot: EventSoundSlot, soundId: string) => {
+      const actorId =
+        gameState.players.find((p) => p.id === profileRef.current.id)?.id ??
+        actingPlayerId ??
+        gameState.players[0]?.id;
+      if (!actorId) return;
+      applyAction({ type: 'SET_EVENT_SOUND', playerId: actorId, slot, soundId }, true);
+    },
+    [applyAction, gameState.players, actingPlayerId]
+  );
 
   const handleCameraPreset = useCallback((preset: CameraPreset) => {
     if (preset !== 'topdown') {
@@ -1083,7 +1190,16 @@ export default function App() {
 
       {/* Lobby Overlay */}
       {gameState.phase === 'lobby' && (
-        <LobbyModal
+        <>
+          <button
+            type="button"
+            onClick={() => setSoundboardOpen((prev) => !prev)}
+            className="fixed top-3 right-3 z-40 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#151920]/90 border border-[#2D333D] text-xs font-semibold text-[#F2F4F7] hover:border-[#D4A14A] shadow-lg cursor-pointer"
+          >
+            <Volume2 className="w-3.5 h-3.5 text-[#D4A14A]" />
+            <span>Soundboard</span>
+          </button>
+          <LobbyModal
           profile={profile}
           roomState={gameState}
           inP2PRoom={inP2PRoom}
@@ -1116,6 +1232,7 @@ export default function App() {
           }
           onImportJson={(file) => void handleImportJson(file)}
         />
+        </>
       )}
 
       {/* Active Match HUD */}
@@ -1179,6 +1296,20 @@ export default function App() {
                   <span>{copiedInvite ? 'Copied' : 'Invite'}</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => setSoundboardOpen((prev) => !prev)}
+                title="Meme Soundboard"
+                aria-label="Toggle Meme Soundboard"
+                className={`p-1 rounded-md cursor-pointer transition-colors ${
+                  soundboardOpen
+                    ? 'bg-[#D4A14A]/20 text-[#D4A14A]'
+                    : 'text-[#9DA5B4] hover:text-[#F2F4F7] hover:bg-[#212630]'
+                }`}
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+              </button>
 
               <button
                 type="button"
@@ -2022,6 +2153,18 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <SoundboardPane
+        open={soundboardOpen}
+        onClose={() => setSoundboardOpen(false)}
+        cooldownUntil={soundCooldownUntil}
+        penaltySoundEnabled={penaltySoundEnabled}
+        onTogglePenaltySound={handleTogglePenaltySound}
+        matchEventSounds={gameState.eventSounds}
+        onSetEventSound={handleSetEventSound}
+        onPlaySound={handlePlaySoundboard}
+        lastPlayedBanner={lastSoundBanner}
+      />
 
       {/* Brief Validation / Notification Toast (desktop/tablet >= 768px, plus lobby/hudHidden fallback on mobile) */}
       {toast && (

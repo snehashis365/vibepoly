@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { getBoardSpaceFooter } from '../game/rules';
 import type { CameraPreset, GameEvent, GameState, GraphicsTier, TokenShape } from '../game/types';
 import {
   buildCenterBoardTexture,
@@ -754,6 +755,11 @@ export class VibePolyStage {
     this.currentState = state;
     this.debtHighlightSet = new Set(debtHighlightIndices);
     this.heldTokenPositions = heldTokenPositions;
+
+    // Update 3D tile footers (list price when unowned -> current rent when owned/upgraded)
+    this.tileAtlas.updateTileFooters(
+      state.spaces.map((s) => getBoardSpaceFooter(state, s))
+    );
 
     // Sync ownership strips, perimeter owner frames, mortgage overlays, debt rings, and 3D upgrades
     for (const s of state.spaces) {

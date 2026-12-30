@@ -43,6 +43,8 @@ export type GraphicsTier = 'auto' | 'high' | 'balanced' | 'eco';
 export type CameraPreset = 'overview' | 'follow' | 'topdown' | 'dice';
 export type ConnectionStatus = 'connected' | 'reconnecting' | 'offline' | 'local';
 export type RulesPreset = 'classic' | 'turbo' | 'chaos' | 'custom';
+import type { EventSoundSlot, MatchEventSounds } from './soundboardData';
+
 export type GameMode = 'local' | 'p2p';
 export type BotDifficulty = 'easy' | 'medium' | 'hard';
 
@@ -243,6 +245,7 @@ export interface GameState {
     timestamp: number;
   } | null;
   buildsThisTurn: number;
+  eventSounds?: MatchEventSounds;
   actionSeq: number;
   /** Policy applied to each offline player until they reconnect ('skip' default vs 'bot_proxy'). */
   disconnectPolicies?: Record<string, DisconnectPolicy>;
@@ -262,6 +265,7 @@ export type GameEvent =
   | { type: 'PAYDAY_COLLECTED'; playerId: string; amount: number; doubled: boolean }
   | { type: 'CASHBACK_WON'; playerId: string; amount: number }
   | { type: 'TAX_POOLED'; amount: number }
+  | { type: 'PENALTY_HIT'; playerId: string; amount: number }
   | { type: 'AUCTION_SPOTLIGHT'; spaceIndex: number }
   | { type: 'PLAYER_BANKRUPT'; playerId: string }
   | { type: 'TRADE_COMPLETED'; fromPlayerId: string; toPlayerId: string }
@@ -379,7 +383,8 @@ export type GameAction =
       rolledDie: number;
       now?: number;
     }
-  | { type: 'SKIP_CASINO'; playerId: string };
+  | { type: 'SKIP_CASINO'; playerId: string }
+  | { type: 'SET_EVENT_SOUND'; playerId: string; slot: EventSoundSlot; soundId: string };
 
 export interface ReduceResult {
   state: GameState;

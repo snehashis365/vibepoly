@@ -26,6 +26,7 @@ import {
   createLocalHotseatState,
   formatActiveCardForViewer,
   getAuctionStartBid,
+  getBoardSpaceFooter,
   getCasinoMultiplier,
   getCategoryRivals,
   getConnectedHumanVoterIds,
@@ -697,11 +698,13 @@ test('Casino payouts scale with 1–3 chosen numbers, pool misses into jackpot, 
   assert.ok(badBet.error);
 });
 
-test('formatCompactINR prints exact values below 6 digits and abbreviates at 100000+', () => {
+test('formatCompactINR prints ungrouped values below 5 digits and abbreviates at 10000+', () => {
   assert.equal(formatCompactINR(600), '₹600');
-  assert.equal(formatCompactINR(2200), '₹2,200');
-  assert.equal(formatCompactINR(15000), '₹15,000');
-  assert.equal(formatCompactINR(99500), '₹99,500');
+  assert.equal(formatCompactINR(2200), '₹2200');
+  assert.equal(formatCompactINR(9500), '₹9500');
+  assert.equal(formatCompactINR(10000), '₹10K');
+  assert.equal(formatCompactINR(15000), '₹15K');
+  assert.equal(formatCompactINR(99500), '₹99.5K');
   assert.equal(formatCompactINR(100000), '₹100K');
   assert.equal(formatCompactINR(125500), '₹125.5K');
 });
@@ -1080,4 +1083,120 @@ test('Go to Jail corner sets activeCard dialog before DISMISS_CARD advances turn
   const dismissed = gameReducer(res.state, { type: 'DISMISS_CARD', playerId: 'local-p1' });
   assert.equal(dismissed.state.activeCard, null);
   assert.equal(dismissed.state.turnOrder[dismissed.state.activePlayerIndex], 'local-p2');
+});
+
+test('getBoardSpaceFooter shows list price unowned, rent when owned/monopolized/upgraded, and MORT when mortgaged', () => {
+  const state = createLocalHotseatState(['Alex', 'Sam']);
+  const prop1 = state.spaces[1]; // brown group: Zomato
+  const prop3 = state.spaces[3]; // brown group: Blinkit
+
+  // Unowned -> list price
+  assert.deepEqual(getBoardSpaceFooter(state, prop1), {
+    label: '₹600',
+    color: '#090D14',
+    isRent: false,
+  });
+
+  // Owned single property -> base rent
+  prop1.ownerId = 'local-p1';
+  assert.deepEqual(getBoardSpaceFooter(state, prop1), {
+    label: `₹${prop1.rent[0]}`,
+    color: '#090D14',
+    isRent: true,
+  });
+
+  // Monopoly (unimproved) -> 2x base rent
+  prop3.ownerId = 'local-p1';
+  assert.deepEqual(getBoardSpaceFooter(state, prop1), {
+    label: `₹${prop1.rent[0] * 2}`,
+    color: '#090D14',
+    isRent: true,
+  });
+
+  // Upgraded -> updates to level rent (using 5-digit K formatting where applicable)
+  prop1.level = 1;
+  assert.equal(getBoardSpaceFooter(state, prop1)?.label, formatCompactINR(prop1.rent[1]));
+  prop1.level = 5;
+  assert.equal(getBoardSpaceFooter(state, prop1)?.label, formatCompactINR(prop1.rent[5]));
+
+  // Mortgaged -> MORT
+  prop1.mortgaged = true;
+  assert.deepEqual(getBoardSpaceFooter(state, prop1), {
+    label: 'MORT',
+    color: '#991B1B',
+    isRent: true,
+  });
+
+  // Payment platform scaling
+  const pay1 = state.spaces[5];
+  const pay2 = state.spaces[15];
+  pay1.ownerId = 'local-p1';
+  assert.equal(getBoardSpaceFooter(state, pay1)?.label, formatCompactINR(pay1.rent[0]));
+  pay2.ownerId = 'local-p1';
+  assert.equal(getBoardSpaceFooter(state, pay1)?.label, formatCompactINR(pay1.rent[1]));
+
+  // Courier scaling
+  const courier1 = state.spaces[12];
+  const courier2 = state.spaces[28];
+  courier1.ownerId = 'local-p1';
+  assert.equal(getBoardSpaceFooter(state, courier1)?.label, '4×');
+  courier2.ownerId = 'local-p1';
+  assert.equal(getBoardSpaceFooter(state, courier1)?.label, '10×');
+
+  // Tax space
+  const tax = state.spaces[4];
+  assert.deepEqual(getBoardSpaceFooter(state, tax), {
+    label: `-${formatCompactINR(tax.taxAmount!)}`,
+    color: '#991B1B',
+    isRent: false,
+  });
+});
+
+test('SET_EVENT_SOUND updates match-wide event sounds and rejects invalid clip IDs', () => {
+  const state = createLocalHotseatState(['Alex', 'Sam']);
+  const updated = gameReducer(state, {
+    type: 'SET_EVENT_SOUND',
+    playerId: 'local-p1',
+    slot: 'heavyRent',
+    soundId: 'emotional-damage',
+  });
+  assert.equal(updated.error, undefined);
+  assert.equal(updated.state.eventSounds?.heavyRent, 'emotional-damage');
+  assert.equal(updated.state.eventSounds?.lightRent, 'vine-boom');
+  assert.equal(updated.state.eventSounds?.penalty, 'faaaah-original');
+  assert.equal(updated.state.eventSounds?.bankrupt, 'win-shutdown');
+
+  const updatedLight = gameReducer(updated.state, {
+    type: 'SET_EVENT_SOUND',
+    playerId: 'local-p1',
+    slot: 'lightRent',
+    soundId: 'maa-ka-bhosda-aag',
+  });
+  assert.equal(updatedLight.error, undefined);
+  assert.equal(updatedLight.state.eventSounds?.lightRent, 'maa-ka-bhosda-aag');
+
+  const bad = gameReducer(updated.state, {
+    type: 'SET_EVENT_SOUND',
+    playerId: 'local-p1',
+    slot: 'bankrupt',
+    soundId: 'nonexistent-clip',
+  });
+  assert.ok(bad.error);
+});
+
+test('PENALTY_HIT is emitted on tax spaces but NOT on property purchases or upgrades', () => {
+  let state = createLocalHotseatState(['Alex', 'Sam']);
+  state.players[0].cash = 20000;
+  state.players[0].position = 1;
+  state.pendingBuySpaceIndex = 1;
+  const bought = gameReducer(state, { type: 'BUY_PROPERTY', playerId: 'local-p1', spaceIndex: 1 });
+  assert.equal(bought.events.some((e) => e.type === 'PENALTY_HIT'), false);
+
+  // Tax space (index 4) emits PENALTY_HIT
+  state = bought.state;
+  state.players[0].position = 0;
+  state.activePlayerIndex = 0;
+  state.phase = 'rolling';
+  const taxed = gameReducer(state, { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 1, die2: 3 });
+  assert.equal(taxed.events.some((e) => e.type === 'PENALTY_HIT'), true);
 });

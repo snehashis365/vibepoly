@@ -1,9 +1,17 @@
 import { joinRoom, type Room } from 'trystero';
 import { deriveDiceFromSecrets, generateHexSecret, sha256Hex } from '../game/rng';
 import { mergeLobbyStates } from '../game/rules';
+import { isValidSoundboardClipId, SOUNDBOARD_COOLDOWN_MS } from '../game/soundboardData';
 import type { GameAction, GameState, JsonSafe, LocalProfile } from './p2pTypes';
 
 export type P2PConnectionStatus = 'idle' | 'connecting' | 'waiting' | 'connected' | 'error';
+
+export interface SoundboardBroadcast {
+  soundId: string;
+  senderId: string;
+  senderName: string;
+  ts: number;
+}
 
 export interface P2PCallbacks {
   onAction: (action: GameAction, fromPeerId: string) => void;
@@ -13,6 +21,7 @@ export interface P2PCallbacks {
   onPeerLeave: (peerId: string) => void;
   onStatusChange?: (status: P2PConnectionStatus, peerCount: number) => void;
   onDicePhase?: (label: string | null) => void;
+  onSoundboard?: (msg: SoundboardBroadcast) => void;
   onError?: (message: string) => void;
   shouldAnnounceReconnect?: () => boolean;
 }
@@ -49,6 +58,8 @@ export class P2PRoomClient {
   private sendActionFn: ((data: JsonSafe, target?: string) => Promise<void>) | null = null;
   private sendRollFn: ((data: JsonSafe) => Promise<void>) | null = null;
   private sendSyncFn: ((data: JsonSafe, target?: string) => Promise<void>) | null = null;
+  private sendSoundFn: ((data: JsonSafe) => Promise<void>) | null = null;
+  private lastSoundFromSender = new Map<string, number>();
 
   constructor(
     public readonly roomId: string,
@@ -101,12 +112,14 @@ export class P2PRoomClient {
     const actionChannel = room.makeAction<JsonSafe>('vp_action');
     const rollChannel = room.makeAction<JsonSafe>('vp_roll');
     const syncChannel = room.makeAction<JsonSafe>('vp_sync');
+    const soundChannel = room.makeAction<JsonSafe>('vp_sound');
 
     this.sendActionFn = (data, target) =>
       target ? actionChannel.send(data, { target }) : actionChannel.send(data);
     this.sendRollFn = (data) => rollChannel.send(data);
     this.sendSyncFn = (data, target) =>
       target ? syncChannel.send(data, { target }) : syncChannel.send(data);
+    this.sendSoundFn = (data) => soundChannel.send(data);
 
     this.unsubscribers.push(
       room.onError((err) => {
@@ -158,6 +171,22 @@ export class P2PRoomClient {
         } else if (pkt.kind === 'response' && pkt.state) {
           this.handleSyncResponse(pkt.state as unknown as GameState, ctx.peerId);
         }
+      }),
+      soundChannel.onMessage((data, ctx) => {
+        if (!data || typeof data !== 'object') return;
+        const msg = data as unknown as Partial<SoundboardBroadcast>;
+        if (typeof msg.soundId !== 'string' || !isValidSoundboardClipId(msg.soundId)) return;
+        const senderKey = typeof msg.senderId === 'string' && msg.senderId ? msg.senderId : ctx.peerId;
+        const now = Date.now();
+        const prev = this.lastSoundFromSender.get(senderKey) ?? 0;
+        if (now - prev < SOUNDBOARD_COOLDOWN_MS - 150) return;
+        this.lastSoundFromSender.set(senderKey, now);
+        this.callbacks.onSoundboard?.({
+          soundId: msg.soundId,
+          senderId: senderKey,
+          senderName: typeof msg.senderName === 'string' && msg.senderName ? msg.senderName : 'Player',
+          ts: now,
+        });
       })
     );
 
@@ -179,6 +208,17 @@ export class P2PRoomClient {
 
   broadcastAction(action: GameAction): void {
     this.sendActionFn?.(action as unknown as JsonSafe).catch(() => {});
+  }
+
+  broadcastSoundboard(soundId: string, senderId: string, senderName: string): void {
+    if (!isValidSoundboardClipId(soundId)) return;
+    const pkt: SoundboardBroadcast = {
+      soundId,
+      senderId,
+      senderName,
+      ts: Date.now(),
+    };
+    this.sendSoundFn?.(pkt as unknown as JsonSafe).catch(() => {});
   }
 
   broadcastLobbySnapshot(state: GameState): void {

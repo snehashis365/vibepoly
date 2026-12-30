@@ -7,7 +7,7 @@ import {
   TOKEN_OPTIONS,
 } from './boardData';
 import { GROUP_LABELS } from './boardData';
-import { formatINR } from './currency';
+import { formatCompactINR, formatINR } from './currency';
 import type {
   BotDifficulty,
   GameEvent,
@@ -291,6 +291,49 @@ export function calculateRent(
   }
 
   return 0;
+}
+
+export interface BoardSpaceFooter {
+  label: string;
+  color: string;
+  isRent: boolean;
+}
+
+/**
+ * Returns the compact footer label shown on the board tile:
+ * - Unowned purchasable space: list price
+ * - Owned space: current rent (or 'MORT' if mortgaged, '4×'/'10×' for couriers)
+ * - Tax space: negative tax amount
+ */
+export function getBoardSpaceFooter(
+  state: GameState,
+  space: SpaceState
+): BoardSpaceFooter | null {
+  if (space.price > 0) {
+    if (!space.ownerId) {
+      return { label: formatCompactINR(space.price), color: '#090D14', isRent: false };
+    }
+    if (space.mortgaged) {
+      return { label: 'MORT', color: '#991B1B', isRent: true };
+    }
+    if (space.kind === 'courier') {
+      const owner = getPlayerById(state, space.ownerId);
+      if (!owner || owner.bankrupt || (owner.inTaxAudit && !state.houseRules.taxAuditRent)) {
+        return { label: formatCompactINR(0), color: '#090D14', isRent: true };
+      }
+      const ownedCount = state.spaces.filter(
+        (s) => s.kind === 'courier' && s.ownerId === space.ownerId && !s.mortgaged
+      ).length;
+      const factor = ownedCount >= 2 ? 10 : 4;
+      return { label: `${factor}×`, color: '#090D14', isRent: true };
+    }
+    const rent = calculateRent(state, space, 7);
+    return { label: formatCompactINR(rent), color: '#090D14', isRent: true };
+  }
+  if (space.taxAmount) {
+    return { label: `-${formatCompactINR(space.taxAmount)}`, color: '#991B1B', isRent: false };
+  }
+  return null;
 }
 
 export function calculateNetWorth(state: GameState, playerId: string): number {

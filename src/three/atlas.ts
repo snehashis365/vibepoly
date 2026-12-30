@@ -9,9 +9,15 @@ import {
 import { formatCompactINR } from '../game/currency';
 import type { SpaceDef } from '../game/types';
 
+export interface TileFooterOverride {
+  label: string;
+  color: string;
+}
+
 export interface TileAtlas {
   texture: THREE.CanvasTexture;
   getUVRect(index: number): { u0: number; v0: number; u1: number; v1: number };
+  updateTileFooters(footers: Array<TileFooterOverride | null>): void;
   cancelPending(): void;
 }
 
@@ -785,7 +791,8 @@ function drawSpaceCell(
   y: number,
   w: number,
   h: number,
-  mobileCrisp = false
+  mobileCrisp = false,
+  footerOverride: TileFooterOverride | null = null
 ) {
   // Flush edge-to-edge tile with border drawn strictly INSIDE the cell (zero wasted gutter padding)
   const bw = mobileCrisp ? 5 : 4;
@@ -958,7 +965,9 @@ function drawSpaceCell(
     ctx.fillStyle = color;
     ctx.fillText(label, cx, priceY, maxTextW);
   };
-  if (space.price > 0) {
+  if (footerOverride) {
+    drawBoldPrice(footerOverride.label, footerOverride.color);
+  } else if (space.price > 0) {
     drawBoldPrice(formatCompactINR(space.price), '#090D14');
   } else if (space.taxAmount) {
     drawBoldPrice(`-${formatCompactINR(space.taxAmount)}`, '#991B1B');
@@ -998,6 +1007,7 @@ export function buildTileAtlas(
   let cancelled = false;
   let flushTimer: number | null = null;
   const pendingRepaint = new Set<number>();
+  const currentFooters: Array<TileFooterOverride | null> = BOARD_SPACES.map(() => null);
 
   const flushRepaints = () => {
     flushTimer = null;
@@ -1007,7 +1017,7 @@ export function buildTileAtlas(
       if (!space) continue;
       const col = space.index % COLS;
       const row = Math.floor(space.index / COLS);
-      drawSpaceCell(ctx, space, col * cellW, row * cellH, cellW, cellH, mobileCrisp);
+      drawSpaceCell(ctx, space, col * cellW, row * cellH, cellW, cellH, mobileCrisp, currentFooters[idx]);
     }
     pendingRepaint.clear();
     texture.needsUpdate = true;
@@ -1053,6 +1063,23 @@ export function buildTileAtlas(
       const v1 = 1 - row / ROWS - padV;
       const v0 = 1 - (row + 1) / ROWS + padV;
       return { u0, v0, u1, v1 };
+    },
+    updateTileFooters(footers: Array<TileFooterOverride | null>) {
+      if (cancelled) return;
+      let changed = false;
+      for (const space of BOARD_SPACES) {
+        const next = footers[space.index] ?? null;
+        const prev = currentFooters[space.index] ?? null;
+        if (prev?.label === next?.label && prev?.color === next?.color) continue;
+        currentFooters[space.index] = next;
+        const col = space.index % COLS;
+        const row = Math.floor(space.index / COLS);
+        drawSpaceCell(ctx, space, col * cellW, row * cellH, cellW, cellH, mobileCrisp, next);
+        changed = true;
+      }
+      if (changed) {
+        texture.needsUpdate = true;
+      }
     },
     cancelPending() {
       cancelled = true;

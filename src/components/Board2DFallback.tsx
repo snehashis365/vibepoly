@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, ZoomIn, ZoomOut } from 'lucide-react';
 import { formatCompactINR } from '../game/currency';
+import { getBoardSpaceFooter } from '../game/rules';
 import type { GameState, SpaceState } from '../game/types';
 import { BrandLogo } from './BrandLogo';
 import { SpecialTileArt } from './SpecialTileArt';
@@ -34,6 +35,7 @@ function Tile2D({
 }) {
   const { row, col } = getGridCell(space.index);
   const owner = space.ownerId ? state.players.find((p) => p.id === space.ownerId) : null;
+  const footer = getBoardSpaceFooter(state, space);
   const occupants = state.players.filter((p) => !p.bankrupt && p.position === space.index);
   const zoomed = zoomLevel > 0;
 
@@ -56,7 +58,7 @@ function Tile2D({
             ? 'border-[#111827]'
             : 'border-[#94A3B8] md:border-[#C9C2B3]'
       } ${space.mortgaged ? 'opacity-55' : ''}`}
-      title={`${space.name}${space.price ? ` (${formatCompactINR(space.price)})` : ''}`}
+      title={`${space.name}${footer ? ` (${footer.isRent ? `Rent ${footer.label}` : footer.label})` : ''}`}
     >
       {space.kind === 'property' ? (
         <div
@@ -151,13 +153,11 @@ function Tile2D({
           <span
             className={`${
               zoomLevel === 1 ? 'text-[6.5px]' : 'text-[7.5px]'
-            } font-mono tabular-nums text-[#334155] leading-none`}
+            } font-mono tabular-nums leading-none ${
+              footer?.color === '#991B1B' ? 'text-[#991B1B] font-bold' : 'text-[#334155]'
+            }`}
           >
-            {space.price > 0
-              ? formatCompactINR(space.price)
-              : space.taxAmount
-                ? `-${formatCompactINR(space.taxAmount)}`
-                : ''}
+            {footer?.label ?? ''}
           </span>
           {space.level > 0 && (
             <span className="text-[8px] font-mono font-bold px-0.5 rounded bg-[#181B22] text-[#D4A14A] leading-tight">

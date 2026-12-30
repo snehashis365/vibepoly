@@ -1,5 +1,9 @@
 import { ALL_CARDS_BY_ID } from './boardData';
 import { formatINR } from './currency';
+import {
+  DEFAULT_MATCH_EVENT_SOUNDS,
+  isValidSoundboardClipId,
+} from './soundboardData';
 import { deriveSyncHashSeed, shuffleDeterministic } from './rng';
 import {
   calculateCasinoPayout,
@@ -179,6 +183,9 @@ function chargePlayer(
   poolToCashback = false
 ): void {
   if (amount <= 0) return;
+  if (poolToCashback) {
+    events.push({ type: 'PENALTY_HIT', playerId: debtor.id, amount });
+  }
   if (debtor.cash >= amount) {
     debtor.cash -= amount;
     events.push({ type: 'CASH_CHANGE', playerId: debtor.id, delta: -amount });
@@ -489,12 +496,14 @@ function drawAndResolveCard(
     }
     if (player.cash >= total) {
       player.cash -= total;
+      if (total > 0) events.push({ type: 'PENALTY_HIT', playerId: player.id, amount: total });
       events.push({ type: 'CASH_CHANGE', playerId: player.id, delta: -total });
       for (const other of others) {
         other.cash += eff.amount;
         events.push({ type: 'CASH_CHANGE', playerId: other.id, delta: eff.amount });
       }
     } else {
+      if (total > 0) events.push({ type: 'PENALTY_HIT', playerId: player.id, amount: total });
       chargePlayer(state, player, total, null, card.title, events, false);
     }
     return;
@@ -819,6 +828,21 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
           Math.min(16, Math.round(action.rules.mortgageExpiryTurns))
         );
       }
+      bumpVersion(state);
+      return { state, events };
+    }
+
+    case 'SET_EVENT_SOUND': {
+      const actor = getPlayerById(state, action.playerId);
+      if (!actor) return fail(inputState, 'Player not in match.');
+      if (!isValidSoundboardClipId(action.soundId)) {
+        return fail(inputState, 'Invalid sound clip.');
+      }
+      state.eventSounds = {
+        ...DEFAULT_MATCH_EVENT_SOUNDS,
+        ...state.eventSounds,
+        [action.slot]: action.soundId,
+      };
       bumpVersion(state);
       return { state, events };
     }

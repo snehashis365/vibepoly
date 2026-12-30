@@ -1,6 +1,24 @@
+import { getSoundboardClip } from '../game/soundboardData';
+
+const PENALTY_SFX_STORAGE_KEY = 'vibepoly_penalty_sfx';
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private penaltySoundEnabled = true;
+  private bufferCache = new Map<string, AudioBuffer>();
+  private loadingBuffers = new Map<string, Promise<AudioBuffer | null>>();
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = window.localStorage.getItem(PENALTY_SFX_STORAGE_KEY);
+        if (stored === 'false') this.penaltySoundEnabled = false;
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  }
 
   setMuted(muted: boolean) {
     this.muted = muted;
@@ -8,6 +26,87 @@ class SoundEngine {
 
   isMuted(): boolean {
     return this.muted;
+  }
+
+  setPenaltySoundEnabled(enabled: boolean) {
+    this.penaltySoundEnabled = enabled;
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(PENALTY_SFX_STORAGE_KEY, String(enabled));
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  }
+
+  isPenaltySoundEnabled(): boolean {
+    return this.penaltySoundEnabled;
+  }
+
+  private async loadBuffer(soundId: string, url: string): Promise<AudioBuffer | null> {
+    const cached = this.bufferCache.get(soundId);
+    if (cached) return cached;
+    const inflight = this.loadingBuffers.get(soundId);
+    if (inflight) return inflight;
+
+    const promise = (async () => {
+      try {
+        const ctx = this.ensureContext();
+        if (!ctx) return null;
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const arr = await res.arrayBuffer();
+        const decoded = await ctx.decodeAudioData(arr);
+        this.bufferCache.set(soundId, decoded);
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        this.loadingBuffers.delete(soundId);
+      }
+    })();
+    this.loadingBuffers.set(soundId, promise);
+    return promise;
+  }
+
+  playSoundboardClip(soundId: string) {
+    if (this.muted || typeof window === 'undefined') return;
+    const clip = getSoundboardClip(soundId);
+    if (!clip) return;
+
+    const ctx = this.ensureContext();
+    if (ctx) {
+      const cached = this.bufferCache.get(soundId);
+      if (cached) {
+        const src = ctx.createBufferSource();
+        src.buffer = cached;
+        const gain = ctx.createGain();
+        gain.gain.value = 0.72;
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start();
+        return;
+      }
+      void this.loadBuffer(soundId, clip.file).then((buf) => {
+        if (this.muted || !buf || !this.ctx) return;
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0.72;
+        src.connect(gain);
+        gain.connect(this.ctx.destination);
+        src.start();
+      });
+      return;
+    }
+
+    try {
+      const audio = new Audio(clip.file);
+      audio.volume = 0.72;
+      void audio.play().catch(() => {});
+    } catch {
+      // Ignore audio playback failures
+    }
   }
 
   private ensureContext(): AudioContext | null {
