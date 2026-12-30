@@ -156,6 +156,8 @@ export class VibePolyStage {
   private pingRing: THREE.Mesh;
   private pingAnim: PingAnim | null = null;
   private cameraGoal: CameraGoal | null = null;
+  private preAuctionCamera: CameraGoal | null = null;
+  private wasInAuction = false;
   private activePreset: CameraPreset = 'overview';
   private titleOrbitEnabled = true;
   private titleAngle = 0.6;
@@ -736,6 +738,7 @@ export class VibePolyStage {
   public setCameraPreset(preset: CameraPreset, immediate = false) {
     this.activePreset = preset;
     this.titleOrbitEnabled = false;
+    this.preAuctionCamera = null;
     this.cameraGoal = this.computePresetGoal(preset);
     if (immediate && this.cameraGoal) {
       this.camera.position.copy(this.cameraGoal.position);
@@ -755,6 +758,16 @@ export class VibePolyStage {
     this.currentState = state;
     this.debtHighlightSet = new Set(debtHighlightIndices);
     this.heldTokenPositions = heldTokenPositions;
+
+    const inAuction = state.phase === 'auction' && Boolean(state.activeAuction);
+    if (this.wasInAuction && !inAuction && this.preAuctionCamera) {
+      this.cameraGoal = {
+        position: this.preAuctionCamera.position.clone(),
+        target: this.preAuctionCamera.target.clone(),
+      };
+      this.preAuctionCamera = null;
+    }
+    this.wasInAuction = inAuction;
 
     // Update 3D tile footers (list price when unowned -> current rent when owned/upgraded)
     this.tileAtlas.updateTileFooters(
@@ -899,6 +912,12 @@ export class VibePolyStage {
         const tile = BOARD_LAYOUT[ev.spaceIndex];
         this.spawnParticles(tile.x, BOARD_TOP_Y + 0.4, tile.z, ev.color, 12);
       } else if (ev.type === 'AUCTION_SPOTLIGHT') {
+        if (!this.preAuctionCamera) {
+          this.preAuctionCamera = {
+            position: this.camera.position.clone(),
+            target: this.controls.target.clone(),
+          };
+        }
         const tile = BOARD_LAYOUT[ev.spaceIndex];
         this.cameraGoal = {
           position: new THREE.Vector3(tile.x - tile.inwardX * 8, 9.5, tile.z - tile.inwardZ * 8),

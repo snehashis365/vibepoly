@@ -907,6 +907,10 @@ export default function App() {
           };
 
           // 1. Validate sender seat ownership in live match
+          if (action.type === 'RECONNECT_PLAYER' && action.peerId && action.peerId !== fromPeerId) {
+            rejectRemote('Spoofed peerId on reconnect');
+            return;
+          }
           if (
             cur.phase !== 'lobby' &&
             actingId &&
@@ -1087,28 +1091,37 @@ export default function App() {
                 },
                 false
               );
-              const afterOffline = stateRef.current;
-              const amHostNow = Boolean(
-                afterOffline.players.find((p) => p.id === profileRef.current.id)?.isHost
-              );
-              if (
-                amHostNow &&
-                afterOffline.phase !== 'game_over' &&
-                !afterOffline.activeDisconnectVote &&
-                !loser.isBot &&
-                !loser.bankrupt
-              ) {
-                applyAction(
-                  {
-                    type: 'PROPOSE_DISCONNECT_POLICY',
-                    hostPlayerId: profileRef.current.id,
-                    targetPlayerId: loser.id,
-                    proposedPolicy: 'bot_proxy',
-                    now: Date.now(),
-                  },
-                  true
+              const loserId = loser.id;
+              window.setTimeout(() => {
+                if (p2pRef.current !== client) return;
+                const afterGrace = stateRef.current;
+                const target = afterGrace.players.find((p) => p.id === loserId);
+                const amHostNow = Boolean(
+                  afterGrace.players.find((p) => p.id === profileRef.current.id)?.isHost
                 );
-              }
+                if (
+                  amHostNow &&
+                  afterGrace.phase !== 'lobby' &&
+                  afterGrace.phase !== 'game_over' &&
+                  !afterGrace.activeDisconnectVote &&
+                  target &&
+                  !target.isBot &&
+                  !target.bankrupt &&
+                  (target.connectionStatus === 'reconnecting' ||
+                    target.connectionStatus === 'offline')
+                ) {
+                  applyAction(
+                    {
+                      type: 'PROPOSE_DISCONNECT_POLICY',
+                      hostPlayerId: profileRef.current.id,
+                      targetPlayerId: target.id,
+                      proposedPolicy: 'bot_proxy',
+                      now: Date.now(),
+                    },
+                    true
+                  );
+                }
+              }, 1500);
             }
           }
         },

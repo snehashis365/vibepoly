@@ -1543,7 +1543,11 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
         return fail(inputState, 'Target player is not eligible.');
       }
       if (target.connectionStatus !== 'offline' && target.connectionStatus !== 'reconnecting') {
-        return fail(inputState, 'Player is currently connected.');
+        target.connectionStatus = 'reconnecting';
+      }
+      if (!state.disconnectPolicies) state.disconnectPolicies = {};
+      if (!state.disconnectPolicies[target.id]) {
+        state.disconnectPolicies[target.id] = 'skip';
       }
       const eligible = getConnectedHumanVoterIds(state, target.id);
       if (eligible.length === 0) {
