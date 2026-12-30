@@ -76,6 +76,27 @@ interface SyncPacket {
 
 const APP_ID = 'vibepoly-3d-p2p-v1';
 
+const P2P_ROOM_CONFIG = {
+  appId: APP_ID,
+  relayRedundancy: 5,
+  relayUrls: [
+    'wss://relay.damus.io',
+    'wss://nos.lol',
+    'wss://relay.primal.net',
+    'wss://relay.snort.social',
+    'wss://nostr-pub.wellorder.net',
+    'wss://relay.nostr.net',
+    'wss://yabu.me',
+  ],
+  rtcConfig: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+    ],
+  },
+};
+
 export class P2PRoomClient {
   private room: Room | null = null;
   private selfPeerId: string | null = null;
@@ -140,7 +161,7 @@ export class P2PRoomClient {
 
   async connect(): Promise<void> {
     this.emitStatus('connecting');
-    const room = joinRoom({ appId: APP_ID }, this.roomId);
+    const room = joinRoom(P2P_ROOM_CONFIG, this.roomId);
     this.room = room;
 
     try {
@@ -688,7 +709,7 @@ export async function probeRoomLive(roomId: string, timeoutMs = 2800): Promise<G
     };
 
     try {
-      tempRoom = joinRoom({ appId: APP_ID }, roomId);
+      tempRoom = joinRoom(P2P_ROOM_CONFIG, roomId);
       const syncChannel = tempRoom.makeAction<JsonSafe>('vp_sync');
       unsubs.push(
         tempRoom.onPeerJoin(({ peerId }) => {

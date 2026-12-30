@@ -1184,7 +1184,7 @@ export default function App() {
       }
       const slug = slugRaw.trim() || generateRoomSlug();
       setP2pSearchState({ status: 'searching', slug });
-      const found = await probeRoomLive(slug, 2600);
+      const found = await probeRoomLive(slug, 5500);
       if (!found) {
         setP2pSearchState({ status: 'not_found', slug });
         return;

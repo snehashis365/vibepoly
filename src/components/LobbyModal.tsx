@@ -537,24 +537,15 @@ export function LobbyModal({
                 {p2pSearchState?.status === 'not_found' && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#2A2015] border border-[#D4A14A]/50 px-3 py-2 text-xs text-[#FDE68A]">
                     <span>
-                      No lobby found for <strong className="font-mono">#{p2pSearchState.slug}</strong>. Create it instead?
+                      No lobby found for <strong className="font-mono">#{p2pSearchState.slug}</strong>.
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onCreateP2P(p2pSearchState.slug)}
-                        className="px-2.5 py-1 rounded bg-[#D4A14A] text-[#16191F] font-bold hover:bg-[#E0B15E] cursor-pointer"
-                      >
-                        Create Lobby
-                      </button>
-                      <button
-                        type="button"
-                        onClick={onClearP2PSearch}
-                        className="px-2 py-1 rounded bg-[#151920] text-[#9DA5B4] hover:text-[#F2F4F7] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={onClearP2PSearch}
+                      className="px-2 py-1 rounded bg-[#151920] text-[#9DA5B4] hover:text-[#F2F4F7] cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
                   </div>
                 )}
                 <p className="text-[10px] text-[#7E8796]">
