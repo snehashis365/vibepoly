@@ -9,7 +9,13 @@ import {
   buildTileAtlas,
   type TileAtlas,
 } from './atlas';
-import { BOARD_LAYOUT, BOARD_SIZE, BOARD_TOP_Y, getTokenSlotPosition } from './boardLayout';
+import {
+  BOARD_LAYOUT,
+  BOARD_SIZE,
+  BOARD_TOP_Y,
+  computeDiceLandingSpots,
+  getTokenSlotPosition,
+} from './boardLayout';
 import {
   createDiceMesh,
   createPlayerToken,
@@ -54,6 +60,10 @@ interface DiceAnim {
   startQ2: THREE.Quaternion;
   targetQ1: THREE.Quaternion;
   targetQ2: THREE.Quaternion;
+  startPos1: { x: number; z: number };
+  startPos2: { x: number; z: number };
+  targetPos1: { x: number; z: number };
+  targetPos2: { x: number; z: number };
   seedOffset: number;
 }
 
@@ -99,6 +109,7 @@ export class VibePolyStage {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
+  private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
   private pmrem: THREE.PMREMGenerator;
   private envMap: THREE.Texture;
@@ -126,6 +137,10 @@ export class VibePolyStage {
   >();
   private dice1Obj: { mesh: THREE.Mesh; dispose: () => void };
   private dice2Obj: { mesh: THREE.Mesh; dispose: () => void };
+  private die1Shadow: THREE.Mesh;
+  private die2Shadow: THREE.Mesh;
+  private dieShadowGeo: THREE.PlaneGeometry;
+  private dieShadowMat: THREE.MeshBasicMaterial;
   private diceGroup = new THREE.Group();
   private diceAnim: DiceAnim | null = null;
 
@@ -146,6 +161,7 @@ export class VibePolyStage {
   private currentState: GameState | null = null;
   private hoveredSpaceIndex: number | null = null;
   private debtHighlightSet = new Set<number>();
+  private heldTokenPositions: Record<string, number> = {};
 
   // Fixed-capacity pooled particles (zero GC)
   private particles: ParticleState[] = [];
@@ -176,20 +192,27 @@ export class VibePolyStage {
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(38, w / h, 0.5, 160);
-    this.camera.position.set(0, 32, 26.5);
+    this.camera = new THREE.PerspectiveCamera(38, w / h, 0.5, w / h < 1.1 ? 240 : 160);
+    if (w / h < 1.1) {
+      const initGoal = this.computePresetGoal('overview');
+      this.camera.position.copy(initGoal.position);
+      (this.scene.fog as THREE.FogExp2).density = 0.003;
+    } else {
+      this.camera.position.set(0, 32, 26.5);
+    }
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: this.tierSettings.antialias,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    // Preserve true vivid board-game & brand-logo saturation (avoid ACES pastel washout)
-    this.renderer.toneMapping = THREE.NoToneMapping;
+    // NeutralToneMapping preserves true brand-logo hues while preventing flat white clipping on dice & tiles
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.tierSettings.maxDpr));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = this.tierSettings.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = true;
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -205,12 +228,13 @@ export class VibePolyStage {
     this.envMap = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = this.envMap;
 
-    // Balanced lighting rig under NoToneMapping: vivid true colors, crisp shadows, zero clipping
-    const hemi = new THREE.HemisphereLight('#FFFFFF', '#161C28', 0.48);
-    this.scene.add(hemi);
+    const isInitPortrait = w / h < 1.1;
+    // Balanced tabletop 3-point lighting: angled warm key, cool sky/shadow hemisphere, crisp silhouette rim
+    this.hemiLight = new THREE.HemisphereLight('#DCE8FF', '#1A1822', isInitPortrait ? 0.36 : 0.44);
+    this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight('#FFFBF0', 0.96);
-    this.keyLight.position.set(12, 26, 14);
+    this.keyLight = new THREE.DirectionalLight('#FFF4DF', isInitPortrait ? 1.38 : 1.56);
+    this.keyLight.position.set(16, 17.5, 13);
     this.keyLight.castShadow = this.tierSettings.shadows;
     this.keyLight.shadow.mapSize.set(this.tierSettings.shadowMapSize, this.tierSettings.shadowMapSize);
     const d = 15;
@@ -219,13 +243,13 @@ export class VibePolyStage {
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
     this.keyLight.shadow.camera.near = 6;
-    this.keyLight.shadow.camera.far = 58;
-    this.keyLight.shadow.bias = -0.0005;
-    this.keyLight.shadow.normalBias = 0.025;
+    this.keyLight.shadow.camera.far = 62;
+    this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.03;
     this.scene.add(this.keyLight);
 
-    const rim = new THREE.DirectionalLight('#CFE0FF', 0.22);
-    rim.position.set(-16, 14, -16);
+    const rim = new THREE.DirectionalLight('#93B4E8', 0.56);
+    rim.position.set(-18, 12, -16);
     this.scene.add(rim);
 
     // Controls
@@ -235,7 +259,7 @@ export class VibePolyStage {
     this.controls.minPolarAngle = 0.08;
     this.controls.maxPolarAngle = Math.PI * 0.44;
     this.controls.minDistance = 10;
-    this.controls.maxDistance = 48;
+    this.controls.maxDistance = w / h < 1.1 ? Math.max(48, this.getPortraitFitDistance() * 1.4) : 48;
     this.controls.target.set(0, 0.5, 0);
     this.controls.addEventListener('change', () => this.requestRender());
     this.controls.addEventListener('start', () => {
@@ -245,10 +269,12 @@ export class VibePolyStage {
     });
 
     // Procedural texture atlases (repaints automatically as real-life internet brand logos load)
+    const atlasAniso = isInitPortrait ? Math.min(8, maxAniso) : this.tierSettings.anisotropy;
     this.tileAtlas = buildTileAtlas(
       this.tierSettings.atlasSize,
-      this.tierSettings.anisotropy,
-      () => this.requestRender()
+      atlasAniso,
+      () => this.requestRender(),
+      isInitPortrait
     );
     this.centerTex = buildCenterBoardTexture(
       this.tierSettings.tier === 'eco' ? 512 : 1024,
@@ -316,14 +342,27 @@ export class VibePolyStage {
     this.pingRing.visible = false;
     this.scene.add(this.pingRing);
 
-    // Dice parked neatly in the open lower-left well so the VIBEPOLY emblem stays unobstructed
+    // Dice parked neatly in the open lower-left well with grounded contact shadows
     this.dice1Obj = createDiceMesh();
     this.dice2Obj = createDiceMesh();
     this.dice1Obj.mesh.position.set(-4.0, BOARD_TOP_Y + 0.54, 3.6);
     this.dice2Obj.mesh.position.set(-2.3, BOARD_TOP_Y + 0.54, 4.3);
     this.dice1Obj.mesh.quaternion.copy(getDieTopQuaternion(5, 0.22));
     this.dice2Obj.mesh.quaternion.copy(getDieTopQuaternion(3, -0.35));
-    this.diceGroup.add(this.dice1Obj.mesh, this.dice2Obj.mesh);
+    this.dieShadowGeo = new THREE.PlaneGeometry(1.75, 1.75);
+    this.dieShadowMat = new THREE.MeshBasicMaterial({
+      map: this.shadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.72,
+    });
+    this.die1Shadow = new THREE.Mesh(this.dieShadowGeo, this.dieShadowMat);
+    this.die1Shadow.rotation.x = -Math.PI / 2;
+    this.die1Shadow.position.set(-4.0, BOARD_TOP_Y + 0.018, 3.6);
+    this.die2Shadow = new THREE.Mesh(this.dieShadowGeo, this.dieShadowMat);
+    this.die2Shadow.rotation.x = -Math.PI / 2;
+    this.die2Shadow.position.set(-2.3, BOARD_TOP_Y + 0.018, 4.3);
+    this.diceGroup.add(this.die1Shadow, this.die2Shadow, this.dice1Obj.mesh, this.dice2Obj.mesh);
     this.scene.add(this.diceGroup);
 
     // Pooled particle burst system
@@ -634,42 +673,69 @@ export class VibePolyStage {
     this.requestRender();
   }
 
-  public setCameraPreset(preset: CameraPreset, immediate = false) {
-    this.activePreset = preset;
-    this.titleOrbitEnabled = false;
+  private getPortraitFitDistance(): number {
+    const aspect = Math.max(0.32, this.camera.aspect);
+    const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
+    const halfTanV = Math.tan(vFovRad / 2);
+    const halfTanH = halfTanV * aspect;
+    const boardHalfSpan = (BOARD_SIZE + 1.4) / 2;
+    const fitDistH = boardHalfSpan / halfTanH;
+    const fitDistV = boardHalfSpan / halfTanV;
+    return Math.max(fitDistH, fitDistV);
+  }
+
+  private computePresetGoal(preset: CameraPreset): CameraGoal {
+    const isPortrait = this.camera.aspect < 1.1;
     if (preset === 'topdown') {
-      // Straight overhead Bird's-Eye framing all 40 spaces unobstructed inside sidebars & above bottom dock
-      this.cameraGoal = {
-        position: new THREE.Vector3(0, 42, 0.8),
+      // Straight overhead Bird's-Eye framing all 40 spaces unobstructed
+      const baseY = 42;
+      const y = isPortrait ? Math.max(baseY, this.getPortraitFitDistance() * 1.08) : baseY;
+      return {
+        position: new THREE.Vector3(0, y, 0.8),
         target: new THREE.Vector3(0, 0.4, 0.4),
       };
-    } else if (preset === 'dice') {
-      this.cameraGoal = {
+    }
+    if (preset === 'dice') {
+      return {
         position: new THREE.Vector3(-2.8, 13.5, 13.5),
         target: new THREE.Vector3(-2.8, BOARD_TOP_Y + 0.4, 3.6),
       };
-    } else if (preset === 'follow' && this.currentState) {
+    }
+    if (preset === 'follow' && this.currentState) {
       const activeId = this.currentState.turnOrder[this.currentState.activePlayerIndex];
       const player = this.currentState.players.find((p) => p.id === activeId);
       if (player) {
         const tile = BOARD_LAYOUT[player.position];
-        const dist = 12;
-        this.cameraGoal = {
+        const dist = isPortrait ? 18 : 12;
+        return {
           position: new THREE.Vector3(
             tile.x - tile.inwardX * dist * 0.72,
-            11.5,
+            isPortrait ? 15.5 : 11.5,
             tile.z - tile.inwardZ * dist * 0.72
           ),
           target: new THREE.Vector3(tile.x * 0.7, BOARD_TOP_Y + 0.4, tile.z * 0.7),
         };
       }
-    } else {
-      // Overview: commanding hero angle keeping all 4 corners cleanly inside the sidebars & above dock
-      this.cameraGoal = {
-        position: new THREE.Vector3(0, 32, 26.5),
+    }
+    // Overview: exact desktop/landscape hero angle; aspect-scaled when portrait
+    if (isPortrait) {
+      const baseLen = Math.hypot(32, 26.5);
+      const scale = Math.max(1, (this.getPortraitFitDistance() * 1.15) / baseLen);
+      return {
+        position: new THREE.Vector3(0, 32 * scale, 26.5 * scale),
         target: new THREE.Vector3(0, 0.2, 0.4),
       };
     }
+    return {
+      position: new THREE.Vector3(0, 32, 26.5),
+      target: new THREE.Vector3(0, 0.2, 0.4),
+    };
+  }
+
+  public setCameraPreset(preset: CameraPreset, immediate = false) {
+    this.activePreset = preset;
+    this.titleOrbitEnabled = false;
+    this.cameraGoal = this.computePresetGoal(preset);
     if (immediate && this.cameraGoal) {
       this.camera.position.copy(this.cameraGoal.position);
       this.controls.target.copy(this.cameraGoal.target);
@@ -679,9 +745,15 @@ export class VibePolyStage {
     this.requestRender();
   }
 
-  public syncState(state: GameState, events: GameEvent[] = [], debtHighlightIndices: number[] = []) {
+  public syncState(
+    state: GameState,
+    events: GameEvent[] = [],
+    debtHighlightIndices: number[] = [],
+    heldTokenPositions: Record<string, number> = {}
+  ) {
     this.currentState = state;
     this.debtHighlightSet = new Set(debtHighlightIndices);
+    this.heldTokenPositions = heldTokenPositions;
 
     // Sync ownership strips, perimeter owner frames, mortgage overlays, debt rings, and 3D upgrades
     for (const s of state.spaces) {
@@ -838,8 +910,15 @@ export class VibePolyStage {
     this.requestRender();
   }
 
+  private getEffectivePosition(state: GameState, playerId: string, fallbackPos: number): number {
+    const held = this.heldTokenPositions[playerId];
+    return typeof held === 'number' ? held : fallbackPos;
+  }
+
   private findPlayerSlot(state: GameState, playerId: string, spaceIndex: number) {
-    const occupants = state.players.filter((p) => !p.bankrupt && p.position === spaceIndex);
+    const occupants = state.players.filter(
+      (p) => !p.bankrupt && this.getEffectivePosition(state, p.id, p.position) === spaceIndex
+    );
     const slotIdx = Math.max(0, occupants.findIndex((p) => p.id === playerId));
     return getTokenSlotPosition(spaceIndex, slotIdx, Math.max(1, occupants.length));
   }
@@ -849,7 +928,8 @@ export class VibePolyStage {
       if (p.bankrupt) continue;
       const entry = this.tokenMeshes.get(p.id);
       if (!entry) continue;
-      const slot = this.findPlayerSlot(state, p.id, p.position);
+      const effectivePos = this.getEffectivePosition(state, p.id, p.position);
+      const slot = this.findPlayerSlot(state, p.id, effectivePos);
       entry.group.position.set(slot.x, BOARD_TOP_Y + 0.012, slot.z);
       const isActive = p.id === this.activePlayerId;
       const s = isActive ? TOKEN_ACTIVE_SCALE : TOKEN_REST_SCALE;
@@ -885,8 +965,7 @@ export class VibePolyStage {
   }
 
   private startDiceAnimation(die1: number, die2: number, animSeed: number) {
-    const yaw1 = ((animSeed % 100) / 100 - 0.5) * 0.9;
-    const yaw2 = (((animSeed >> 4) % 100) / 100 - 0.5) * 0.9;
+    const spots = computeDiceLandingSpots(animSeed);
     this.diceAnim = {
       die1,
       die2,
@@ -894,8 +973,18 @@ export class VibePolyStage {
       duration: DICE_ROLL_DURATION,
       startQ1: this.dice1Obj.mesh.quaternion.clone(),
       startQ2: this.dice2Obj.mesh.quaternion.clone(),
-      targetQ1: getDieTopQuaternion(die1, yaw1),
-      targetQ2: getDieTopQuaternion(die2, yaw2),
+      targetQ1: getDieTopQuaternion(die1, spots.die1.yaw),
+      targetQ2: getDieTopQuaternion(die2, spots.die2.yaw),
+      startPos1: {
+        x: THREE.MathUtils.clamp(spots.die1.x + spots.throwOffset.x, -5.8, 5.8),
+        z: THREE.MathUtils.clamp(spots.die1.z + spots.throwOffset.z, -5.8, 5.8),
+      },
+      startPos2: {
+        x: THREE.MathUtils.clamp(spots.die2.x + spots.throwOffset.x, -5.8, 5.8),
+        z: THREE.MathUtils.clamp(spots.die2.z + spots.throwOffset.z, -5.8, 5.8),
+      },
+      targetPos1: { x: spots.die1.x, z: spots.die1.z },
+      targetPos2: { x: spots.die2.x, z: spots.die2.z },
       seedOffset: (animSeed % 17) * 0.1,
     };
   }
@@ -964,7 +1053,8 @@ export class VibePolyStage {
   private handlePointerUp = (e: PointerEvent) => {
     const dx = e.clientX - this.pointerDownPos.x;
     const dy = e.clientY - this.pointerDownPos.y;
-    if (Math.hypot(dx, dy) > 6) return; // Dragged camera, not a click
+    const slop = e.pointerType === 'touch' ? 10 : 6;
+    if (Math.hypot(dx, dy) > slop) return; // Dragged camera, not a tap/click
     const rect = this.renderer.domElement.getBoundingClientRect();
     _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -985,9 +1075,32 @@ export class VibePolyStage {
     if (this.disposed) return;
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    this.camera.aspect = w / h;
+    const prevAspect = this.camera.aspect;
+    const nextAspect = w / h;
+    const wasPortrait = prevAspect < 1.1;
+    const isPortrait = nextAspect < 1.1;
+
+    this.camera.aspect = nextAspect;
+    this.camera.far = isPortrait ? 240 : 160;
     this.camera.updateProjectionMatrix();
+    const fog = this.scene.fog as THREE.FogExp2 | null;
+    if (fog) fog.density = isPortrait ? 0.003 : 0.0095;
+    this.hemiLight.intensity = isPortrait ? 0.36 : 0.44;
+    this.keyLight.intensity = isPortrait ? 1.38 : 1.56;
+    this.controls.maxDistance = isPortrait
+      ? Math.max(48, this.getPortraitFitDistance() * 1.4)
+      : 48;
+
     this.renderer.setSize(w, h);
+
+    // Reframe overview / bird's-eye cleanly when crossing portrait/landscape threshold
+    if (
+      !this.titleOrbitEnabled &&
+      (wasPortrait !== isPortrait || (isPortrait && Math.abs(prevAspect - nextAspect) > 0.05)) &&
+      (this.activePreset === 'overview' || this.activePreset === 'topdown')
+    ) {
+      this.setCameraPreset(this.activePreset, true);
+    }
     this.requestRender();
   }
 
@@ -1049,10 +1162,12 @@ export class VibePolyStage {
     // Slow gentle turntable orbit during Lobby title screen (disabled on software WebGL after initial shot)
     if (this.titleOrbitEnabled && !this.isSoftwareGl) {
       this.titleAngle += dt * 0.14;
-      const radius = 26;
+      const isPortrait = this.camera.aspect < 1.1;
+      const scale = isPortrait ? Math.max(1, (this.getPortraitFitDistance() * 1.15) / 32) : 1;
+      const radius = 26 * scale;
       this.camera.position.set(
         Math.sin(this.titleAngle) * radius,
-        18.5,
+        18.5 * scale,
         Math.cos(this.titleAngle) * radius
       );
       this.controls.target.set(0, 0.4, 0);
@@ -1077,17 +1192,28 @@ export class VibePolyStage {
       }
     }
 
-    // Seeded 3D dice tumble animation
+    // Seeded 3D dice tumble animation sweeping dynamically across the center felt
     if (this.diceAnim) {
       const d = this.diceAnim;
       d.elapsed += dt;
       const t = Math.min(1, d.elapsed / d.duration);
       const easeOut = 1 - Math.pow(1 - t, 3);
-      const bounce = Math.abs(Math.sin(t * Math.PI * 3.1)) * (1 - t) * 3.8;
+      const bounce = Math.abs(Math.sin(t * Math.PI * 3.1)) * (1 - t) * 3.6;
       const y = BOARD_TOP_Y + 0.54 + bounce;
-      const spreadX = THREE.MathUtils.lerp(0.5, 0.9, easeOut);
-      this.dice1Obj.mesh.position.set(-3.1 - spreadX, y, 3.9 + Math.sin(t * 9 + d.seedOffset) * (1 - t) * 0.9);
-      this.dice2Obj.mesh.position.set(-3.1 + spreadX, y, 3.9 + Math.cos(t * 8 + d.seedOffset) * (1 - t) * 0.9);
+      const arcSwirl = (1 - t) * 0.45;
+      const x1 = THREE.MathUtils.lerp(d.startPos1.x, d.targetPos1.x, easeOut) + Math.sin(t * 9 + d.seedOffset) * arcSwirl;
+      const z1 = THREE.MathUtils.lerp(d.startPos1.z, d.targetPos1.z, easeOut) + Math.cos(t * 7 + d.seedOffset) * arcSwirl;
+      const x2 = THREE.MathUtils.lerp(d.startPos2.x, d.targetPos2.x, easeOut) - Math.sin(t * 8 + d.seedOffset) * arcSwirl;
+      const z2 = THREE.MathUtils.lerp(d.startPos2.z, d.targetPos2.z, easeOut) + Math.sin(t * 10 + d.seedOffset) * arcSwirl;
+      this.dice1Obj.mesh.position.set(x1, y, z1);
+      this.dice2Obj.mesh.position.set(x2, y, z2);
+      const liftRatio = Math.min(1, bounce / 3.6);
+      const shadowScale = THREE.MathUtils.lerp(1, 0.58, liftRatio);
+      this.die1Shadow.position.set(x1, BOARD_TOP_Y + 0.018, z1);
+      this.die2Shadow.position.set(x2, BOARD_TOP_Y + 0.018, z2);
+      this.die1Shadow.scale.setScalar(shadowScale);
+      this.die2Shadow.scale.setScalar(shadowScale);
+      this.dieShadowMat.opacity = THREE.MathUtils.lerp(0.72, 0.24, liftRatio);
 
       if (t < 0.88) {
         const spin = (1 - t) * 14 * dt;
@@ -1106,13 +1232,24 @@ export class VibePolyStage {
       }
 
       if (t >= 1) {
-        this.dice1Obj.mesh.position.set(-4.0, BOARD_TOP_Y + 0.54, 3.6);
-        this.dice2Obj.mesh.position.set(-2.3, BOARD_TOP_Y + 0.54, 4.3);
+        this.dice1Obj.mesh.position.set(d.targetPos1.x, BOARD_TOP_Y + 0.54, d.targetPos1.z);
+        this.dice2Obj.mesh.position.set(d.targetPos2.x, BOARD_TOP_Y + 0.54, d.targetPos2.z);
+        this.die1Shadow.position.set(d.targetPos1.x, BOARD_TOP_Y + 0.018, d.targetPos1.z);
+        this.die2Shadow.position.set(d.targetPos2.x, BOARD_TOP_Y + 0.018, d.targetPos2.z);
+        this.die1Shadow.scale.setScalar(1);
+        this.die2Shadow.scale.setScalar(1);
+        this.dieShadowMat.opacity = 0.72;
         this.dice1Obj.mesh.quaternion.copy(d.targetQ1);
         this.dice2Obj.mesh.quaternion.copy(d.targetQ2);
         this.diceAnim = null;
         this.hopDelayTimer = Math.max(this.hopDelayTimer, DICE_SETTLE_PAUSE);
-        this.spawnParticles(-3.15, BOARD_TOP_Y + 0.35, 3.95, '#D4A14A', 8);
+        this.spawnParticles(
+          (d.targetPos1.x + d.targetPos2.x) / 2,
+          BOARD_TOP_Y + 0.35,
+          (d.targetPos1.z + d.targetPos2.z) / 2,
+          '#D4A14A',
+          8
+        );
         active = true;
       } else {
         active = true;
@@ -1257,6 +1394,8 @@ export class VibePolyStage {
     this.controls.dispose();
     this.dice1Obj.dispose();
     this.dice2Obj.dispose();
+    this.dieShadowGeo.dispose();
+    this.dieShadowMat.dispose();
     for (const entry of this.tokenMeshes.values()) {
       entry.handle.dispose();
     }

@@ -7,6 +7,7 @@ interface BoardStageCanvasProps {
   events: GameEvent[];
   eventVersion: number;
   debtHighlightIndices: number[];
+  heldTokenPositions?: Record<string, number>;
   graphicsTier: GraphicsTier;
   cameraPreset: CameraPreset;
   cameraTrigger: number;
@@ -21,6 +22,7 @@ export function BoardStageCanvas({
   events,
   eventVersion,
   debtHighlightIndices,
+  heldTokenPositions = {},
   graphicsTier,
   cameraPreset,
   cameraTrigger,
@@ -47,7 +49,7 @@ export function BoardStageCanvas({
     });
     stageRef.current = stage;
     stage.setTitleOrbit(titleOrbit);
-    stage.syncState(gameState, [], debtHighlightIndices);
+    stage.syncState(gameState, [], debtHighlightIndices, heldTokenPositions);
     if (!titleOrbit && cameraPreset !== 'overview') {
       stage.setCameraPreset(cameraPreset, true);
     }
@@ -64,8 +66,8 @@ export function BoardStageCanvas({
     if (!stage) return;
     const freshEvents = eventVersion > lastEventVersionRef.current ? events : [];
     lastEventVersionRef.current = eventVersion;
-    stage.syncState(gameState, freshEvents, debtHighlightIndices);
-  }, [gameState, events, eventVersion, debtHighlightIndices]);
+    stage.syncState(gameState, freshEvents, debtHighlightIndices, heldTokenPositions);
+  }, [gameState, events, eventVersion, debtHighlightIndices, heldTokenPositions]);
 
   useEffect(() => {
     stageRef.current?.setGraphicsTier(graphicsTier);
@@ -85,7 +87,7 @@ export function BoardStageCanvas({
     <div
       ref={mountRef}
       data-testid="three-board-canvas"
-      className="fixed inset-0 w-full h-full z-0"
+      className="fixed inset-0 w-full h-full z-0 touch-none"
       aria-label="Interactive 3D VibePoly board"
     />
   );

@@ -53,7 +53,7 @@ export function AuctionBar({ state, actingPlayerId, onBid, onPass, onExpire }: A
   const progressPct = Math.max(0, Math.min(100, ((auction.endsAt - now) / (totalDurationSec * 1000)) * 100));
 
   return (
-    <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(660px,94vw)] rounded-xl bg-[#151920]/96 border border-[#D4A14A]/70 shadow-2xl px-4 py-3 text-[#F2F4F7] pointer-events-auto overflow-hidden">
+    <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(660px,95vw)] rounded-xl bg-[#151920]/96 border border-[#D4A14A]/70 shadow-2xl px-3.5 md:px-4 py-3 text-[#F2F4F7] pointer-events-auto overflow-hidden">
       <div className="absolute top-0 left-0 right-0 h-1 bg-[#262B35]">
         <div
           className={`h-full transition-all duration-200 ${
@@ -112,7 +112,7 @@ export function AuctionBar({ state, actingPlayerId, onBid, onPass, onExpire }: A
           </span>
         )}
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {quickBids.map((amt) => (
             <button
               key={amt}

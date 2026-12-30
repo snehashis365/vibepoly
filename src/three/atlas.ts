@@ -784,23 +784,25 @@ function drawSpaceCell(
   x: number,
   y: number,
   w: number,
-  h: number
+  h: number,
+  mobileCrisp = false
 ) {
-  const pad = 8;
-  const ix = x + pad;
-  const iy = y + pad;
-  const iw = w - pad * 2;
-  const ih = h - pad * 2;
-  const maxTextW = iw * 0.8;
+  // Flush edge-to-edge tile with border drawn strictly INSIDE the cell (zero wasted gutter padding)
+  const bw = mobileCrisp ? 5 : 4;
+  const ix = x + bw;
+  const iy = y + bw;
+  const iw = w - bw * 2;
+  const ih = h - bw * 2;
+  const maxTextW = iw * 0.92;
 
-  // Pure crisp white cardstock base so jewel-tone strips & logos pop sharply
-  ctx.fillStyle = '#FFFFFF';
+  // Soft glare-free ivory backing on mobile portrait; exact pure white on desktop/tablet
+  ctx.fillStyle = mobileCrisp ? '#F4F6F9' : '#FFFFFF';
   ctx.fillRect(x, y, w, h);
 
-  // Clean crisp border separating adjacent tiles
-  ctx.strokeStyle = '#94A3B8';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(ix, iy, iw, ih);
+  // Crisp inner divider border hugging the tile edge
+  ctx.strokeStyle = mobileCrisp ? '#64748B' : '#94A3B8';
+  ctx.lineWidth = bw;
+  ctx.strokeRect(x + bw / 2, y + bw / 2, w - bw, h - bw);
 
   const isCorner =
     space.kind === 'payday' ||
@@ -839,48 +841,69 @@ function drawSpaceCell(
     }
   }
 
-  // Colored header strip at top of tile (oriented inward toward board center)
-  const barH = Math.round(ih * 0.22);
+  // Colored header strip flush inside the inner border (oriented inward toward board center)
+  let topBarH = 0;
   if (space.kind === 'property') {
+    topBarH = Math.round(ih * (mobileCrisp ? 0.16 : 0.18));
     ctx.fillStyle = space.color;
-    ctx.fillRect(ix + 3, iy + 3, iw - 6, barH);
-    ctx.fillStyle = 'rgba(0,0,0,0.08)';
-    ctx.fillRect(ix + 3, iy + barH + 1, iw - 6, 2);
+    ctx.fillRect(ix, iy, iw, topBarH);
+    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    ctx.fillRect(ix, iy + topBarH - 2, iw, 2);
   } else if (space.kind === 'payment' || space.kind === 'courier') {
+    topBarH = Math.round(ih * 0.1);
     ctx.fillStyle = space.color;
-    ctx.fillRect(ix + 3, iy + 3, iw - 6, Math.round(barH * 0.56));
+    ctx.fillRect(ix, iy, iw, topBarH);
   } else if (space.kind === 'market_news' || space.kind === 'bank_statement' || space.kind === 'tax') {
+    topBarH = Math.round(ih * 0.085);
     ctx.fillStyle = space.color;
-    ctx.fillRect(ix + 3, iy + 3, iw - 6, Math.round(barH * 0.48));
+    ctx.fillRect(ix, iy, iw, topBarH);
   }
 
   const cx = x + w / 2;
-  const badgeY = iy + ih * 0.44;
-  const logoSize = Math.min(iw * 0.58, ih * 0.29);
+  const isCardSpace = space.kind === 'market_news' || space.kind === 'bank_statement';
+  const isTaxSpace = space.kind === 'tax';
+  const hasFooterPrice = space.price > 0 || Boolean(space.taxAmount);
+  const footerTop = hasFooterPrice ? iy + ih * 0.72 : iy + ih * 0.96;
+  const badgeY = iy + topBarH + (footerTop - (iy + topBarH)) * 0.5;
+  const availBodyH = footerTop - (iy + topBarH);
+
+  // Enlarged logo/icon sizes using the full space freed by removing text labels
+  const specialSize = isCardSpace
+    ? Math.min(iw * 0.76, availBodyH * 0.86)
+    : Math.min(iw * 0.74, availBodyH * 0.88);
   const logoMeta = BRAND_LOGO_URLS[space.index];
   const logoImg = getCachedBrandLogoImage(space.index);
   let drewLogo = false;
 
-  if (space.kind === 'tax' || space.kind === 'bank_statement' || space.kind === 'market_news') {
-    drawSpecialSmallTileArt(ctx, space, cx, badgeY, logoSize);
+  if (isTaxSpace || isCardSpace) {
+    drawSpecialSmallTileArt(ctx, space, cx, badgeY, specialSize);
     drewLogo = true;
   } else if (logoImg && logoMeta) {
     try {
       const isWhiteBg = !logoMeta.bg || logoMeta.bg.toUpperCase() === '#FFFFFF';
-      const boxW = Math.min(iw * 0.78, logoSize * 1.44);
-      const boxH = logoSize * 0.94;
-      const r = Math.min(boxW, boxH) * (logoMeta.radius ?? 0.18);
+      const boxW = iw * (mobileCrisp ? 0.92 : 0.88);
+      const boxH = Math.min(availBodyH * 0.9, iw * 0.84);
+      const r = Math.min(boxW, boxH) * (logoMeta.radius ?? 0.16);
       ctx.save();
       if (!isWhiteBg) {
         drawRoundedRect(ctx, cx - boxW / 2, badgeY - boxH / 2, boxW, boxH, r);
         ctx.fillStyle = logoMeta.bg!;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.14)';
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      } else if (mobileCrisp) {
+        drawRoundedRect(ctx, cx - boxW / 2, badgeY - boxH / 2, boxW, boxH, r);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.12)';
         ctx.lineWidth = 2;
         ctx.stroke();
       }
 
-      const padFrac = isWhiteBg ? Math.min(logoMeta.pad ?? 0.06, 0.06) : Math.max(logoMeta.pad ?? 0.1, 0.1);
+      const padFrac = isWhiteBg
+        ? Math.min(logoMeta.pad ?? 0.04, 0.04)
+        : Math.max(logoMeta.pad ?? 0.08, 0.06);
       const availW = boxW * (1 - padFrac * 2);
       const availH = boxH * (1 - padFrac * 2);
       const natW = logoImg.naturalWidth || logoImg.width || 100;
@@ -901,55 +924,44 @@ function drawSpaceCell(
   }
 
   if (!drewLogo) {
-    drewLogo = drawBrandEmblemOnCanvas(ctx, space.index, cx, badgeY, logoSize);
+    const emblemSize = Math.min(iw * 0.78, availBodyH * 0.84);
+    drewLogo = drawBrandEmblemOnCanvas(ctx, space.index, cx, badgeY, emblemSize);
   }
   if (!drewLogo) {
-    const badgeR = Math.min(iw, ih) * 0.13;
-    ctx.fillStyle = `${space.color}24`;
-    drawRoundedRect(ctx, cx - badgeR * 1.15, badgeY - badgeR * 0.85, badgeR * 2.3, badgeR * 1.7, 10);
+    const badgeR = Math.min(iw * 0.34, availBodyH * 0.38);
+    ctx.fillStyle = `${space.color}26`;
+    drawRoundedRect(ctx, cx - badgeR * 1.15, badgeY - badgeR * 0.85, badgeR * 2.3, badgeR * 1.7, 12);
     ctx.fill();
-    ctx.strokeStyle = `${space.color}99`;
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = `${space.color}AA`;
+    ctx.lineWidth = 3;
     ctx.stroke();
 
     ctx.fillStyle = space.color;
-    ctx.font = `800 ${Math.round(ih * 0.11)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.font = `900 ${Math.round(ih * 0.16)}px "Plus Jakarta Sans", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(space.monogram, cx, badgeY + 1, maxTextW);
   }
 
-  // Brand name (wrapped cleanly & constrained inside tile padding)
-  ctx.fillStyle = '#0F1319';
-  const nameFont = space.shortName.length > 10 ? ih * 0.088 : ih * 0.102;
-  ctx.font = `800 ${Math.round(nameFont)}px "Plus Jakarta Sans", sans-serif`;
+  // Ultra-bold, high-contrast price footer (Montserrat 900 + subtle ink boost for zoomed-out clarity)
   ctx.textAlign = 'center';
-  const words = space.shortName.split(' ');
-  if (words.length >= 2 && space.shortName.length > 9) {
-    ctx.fillText(words[0], cx, iy + ih * 0.655, maxTextW);
-    ctx.fillText(words.slice(1).join(' '), cx, iy + ih * 0.742, maxTextW);
-  } else {
-    ctx.fillText(space.shortName, cx, iy + ih * 0.688, maxTextW);
-  }
-
-  // Price / fee footer in compact ₹
   ctx.textBaseline = 'middle';
+  const priceY = iy + ih * 0.855;
+  const priceFontPx = Math.round(ih * (mobileCrisp ? 0.162 : 0.156));
+  const drawBoldPrice = (label: string, color: string) => {
+    ctx.font = `900 ${priceFontPx}px "Montserrat", "Plus Jakarta Sans", sans-serif`;
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(2, priceFontPx * 0.045);
+    ctx.strokeText(label, cx, priceY, maxTextW);
+    ctx.fillStyle = color;
+    ctx.fillText(label, cx, priceY, maxTextW);
+  };
   if (space.price > 0) {
-    ctx.fillStyle = '#1F2530';
-    ctx.font = `800 ${Math.round(ih * 0.098)}px "JetBrains Mono", monospace`;
-    ctx.fillText(formatCompactINR(space.price), cx, iy + ih * 0.855, maxTextW);
+    drawBoldPrice(formatCompactINR(space.price), '#090D14');
   } else if (space.taxAmount) {
-    ctx.fillStyle = '#991B1B';
-    ctx.font = `800 ${Math.round(ih * 0.088)}px "JetBrains Mono", monospace`;
-    ctx.fillText(`PAY ${formatCompactINR(space.taxAmount)}`, cx, iy + ih * 0.855, maxTextW);
-  } else if (space.kind === 'market_news') {
-    ctx.fillStyle = '#9A4D12';
-    ctx.font = `800 ${Math.round(ih * 0.072)}px "DM Sans", sans-serif`;
-    ctx.fillText('DRAW CARD', cx, iy + ih * 0.855, maxTextW);
-  } else if (space.kind === 'bank_statement') {
-    ctx.fillStyle = '#1D4ED8';
-    ctx.font = `800 ${Math.round(ih * 0.072)}px "DM Sans", sans-serif`;
-    ctx.fillText('OPEN SMS', cx, iy + ih * 0.855, maxTextW);
+    drawBoldPrice(`-${formatCompactINR(space.taxAmount)}`, '#991B1B');
   }
 }
 
@@ -957,13 +969,14 @@ function drawSpaceCell(
 export function buildTileAtlas(
   atlasSize = 2048,
   anisotropy = 4,
-  onLogoUpdate?: () => void
+  onLogoUpdate?: () => void,
+  mobileCrisp = false
 ): TileAtlas {
   const canvas = document.createElement('canvas');
   canvas.width = atlasSize;
   canvas.height = atlasSize;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = mobileCrisp ? '#F4F6F9' : '#FFFFFF';
   ctx.fillRect(0, 0, atlasSize, atlasSize);
 
   const cellW = atlasSize / COLS;
@@ -972,7 +985,7 @@ export function buildTileAtlas(
   for (const space of BOARD_SPACES) {
     const col = space.index % COLS;
     const row = Math.floor(space.index / COLS);
-    drawSpaceCell(ctx, space, col * cellW, row * cellH, cellW, cellH);
+    drawSpaceCell(ctx, space, col * cellW, row * cellH, cellW, cellH, mobileCrisp);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -994,12 +1007,25 @@ export function buildTileAtlas(
       if (!space) continue;
       const col = space.index % COLS;
       const row = Math.floor(space.index / COLS);
-      drawSpaceCell(ctx, space, col * cellW, row * cellH, cellW, cellH);
+      drawSpaceCell(ctx, space, col * cellW, row * cellH, cellW, cellH, mobileCrisp);
     }
     pendingRepaint.clear();
     texture.needsUpdate = true;
     onLogoUpdate?.();
   };
+
+  // Repaint entire atlas once web fonts (Montserrat 900) finish loading so prices never stay on a thin fallback
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    void document.fonts.ready.then(() => {
+      if (cancelled) return;
+      for (const space of BOARD_SPACES) {
+        pendingRepaint.add(space.index);
+      }
+      if (flushTimer === null) {
+        flushTimer = window.setTimeout(flushRepaints, 60);
+      }
+    });
+  }
 
   for (const space of BOARD_SPACES) {
     if (!BRAND_LOGO_URLS[space.index]) continue;
@@ -1045,12 +1071,38 @@ export function buildCenterBoardTexture(size = 1024, anisotropy = 4): THREE.Canv
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Classic vibrant mint-sage Monopoly board center felt
-  ctx.fillStyle = '#B8D6B9';
+  // Rich classic sage-emerald felt with gentle radial studio vignette so dice & banner pop
+  const feltGrad = ctx.createRadialGradient(
+    size * 0.5,
+    size * 0.48,
+    size * 0.08,
+    size * 0.5,
+    size * 0.5,
+    size * 0.74
+  );
+  feltGrad.addColorStop(0, '#8FB899');
+  feltGrad.addColorStop(0.62, '#739E7F');
+  feltGrad.addColorStop(1, '#50765C');
+  ctx.fillStyle = feltGrad;
   ctx.fillRect(0, 0, size, size);
 
+  // Subtle deterministic felt micro-grain (tactile, zero flicker)
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const grainCount = Math.min(4500, Math.round((size * size) / 220));
+  for (let i = 0; i < grainCount; i++) {
+    const gx = rand() * size;
+    const gy = rand() * size;
+    const bright = rand() > 0.5;
+    ctx.fillStyle = bright ? 'rgba(255,255,255,0.032)' : 'rgba(10,28,16,0.045)';
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+
   // Subtle architectural grid lines
-  ctx.strokeStyle = 'rgba(20, 48, 30, 0.06)';
+  ctx.strokeStyle = 'rgba(16, 38, 22, 0.1)';
   ctx.lineWidth = 2;
   const step = size / 16;
   for (let i = step; i < size; i += step) {
@@ -1065,71 +1117,84 @@ export function buildCenterBoardTexture(size = 1024, anisotropy = 4): THREE.Canv
   }
 
   // Outer brass inlay border
-  ctx.strokeStyle = '#B98827';
-  ctx.lineWidth = size * 0.01;
+  ctx.strokeStyle = '#C99A34';
+  ctx.lineWidth = size * 0.011;
   ctx.strokeRect(size * 0.03, size * 0.03, size * 0.94, size * 0.94);
 
-  ctx.strokeStyle = 'rgba(20, 40, 28, 0.35)';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(12, 26, 18, 0.45)';
+  ctx.lineWidth = 3;
   ctx.strokeRect(size * 0.048, size * 0.048, size * 0.904, size * 0.904);
 
-  // Market News deck mat (top-left diagonal)
+  // Market News deck mat (top-left diagonal) displaying the matching icon
   ctx.save();
-  ctx.translate(size * 0.26, size * 0.26);
+  ctx.translate(size * 0.255, size * 0.255);
   ctx.rotate(-Math.PI / 4);
-  drawRoundedRect(ctx, -size * 0.145, -size * 0.095, size * 0.29, size * 0.19, 14);
-  ctx.fillStyle = '#FFEDD5';
+  ctx.shadowColor = 'rgba(10, 24, 14, 0.36)';
+  ctx.shadowBlur = size * 0.022;
+  ctx.shadowOffsetY = size * 0.008;
+  drawRoundedRect(ctx, -size * 0.135, -size * 0.098, size * 0.27, size * 0.196, 16);
+  ctx.fillStyle = '#FFF7ED';
   ctx.fill();
+  ctx.shadowColor = 'transparent';
   ctx.strokeStyle = '#EA580C';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 5;
   ctx.stroke();
-  ctx.fillStyle = '#C2410C';
-  ctx.font = `800 ${Math.round(size * 0.028)}px "Plus Jakarta Sans", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('MARKET NEWS', 0, -size * 0.014);
-  ctx.fillStyle = '#9A3412';
-  ctx.font = `700 ${Math.round(size * 0.017)}px "DM Sans", sans-serif`;
-  ctx.fillText('GLOBAL EVENTS', 0, size * 0.025);
+  drawSpecialSmallTileArt(
+    ctx,
+    { kind: 'market_news', index: 7 } as SpaceDef,
+    0,
+    0,
+    size * 0.192
+  );
   ctx.restore();
 
-  // SMS Alert! deck mat (bottom-right diagonal)
+  // SMS Alert! deck mat (bottom-right diagonal) displaying the matching icon
   ctx.save();
-  ctx.translate(size * 0.74, size * 0.74);
+  ctx.translate(size * 0.745, size * 0.745);
   ctx.rotate(-Math.PI / 4);
-  drawRoundedRect(ctx, -size * 0.145, -size * 0.095, size * 0.29, size * 0.19, 14);
-  ctx.fillStyle = '#DBEAFE';
+  ctx.shadowColor = 'rgba(10, 24, 14, 0.36)';
+  ctx.shadowBlur = size * 0.022;
+  ctx.shadowOffsetY = size * 0.008;
+  drawRoundedRect(ctx, -size * 0.135, -size * 0.098, size * 0.27, size * 0.196, 16);
+  ctx.fillStyle = '#EFF6FF';
   ctx.fill();
-  ctx.strokeStyle = '#1D4ED8';
-  ctx.lineWidth = 4;
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = '#2563EB';
+  ctx.lineWidth = 5;
   ctx.stroke();
-  ctx.fillStyle = '#1E40AF';
-  ctx.font = `800 ${Math.round(size * 0.028)}px "Plus Jakarta Sans", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('SMS ALERT! ₹', 0, -size * 0.014);
-  ctx.fillStyle = '#1D4ED8';
-  ctx.font = `700 ${Math.round(size * 0.017)}px "DM Sans", sans-serif`;
-  ctx.fillText('SURPRISE PING DECK', 0, size * 0.025);
+  drawSpecialSmallTileArt(
+    ctx,
+    { kind: 'bank_statement', index: 2 } as SpaceDef,
+    0,
+    0,
+    size * 0.192
+  );
   ctx.restore();
 
   // Subtle recessed dice tray ring in the exact center
   ctx.beginPath();
   ctx.arc(size / 2, size / 2, size * 0.195, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(20, 52, 34, 0.08)';
+  ctx.fillStyle = 'rgba(12, 34, 20, 0.14)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(185, 136, 39, 0.55)';
+  ctx.strokeStyle = 'rgba(218, 174, 72, 0.72)';
   ctx.lineWidth = 4;
   ctx.stroke();
 
-  // Bold crimson-gold / navy center emblem banner
+  // Bold crimson-gold center emblem banner with soft drop shadow
   ctx.save();
   ctx.translate(size / 2, size / 2);
   ctx.rotate(-Math.PI / 4);
+  ctx.shadowColor = 'rgba(10, 20, 14, 0.45)';
+  ctx.shadowBlur = size * 0.028;
+  ctx.shadowOffsetY = size * 0.01;
   drawRoundedRect(ctx, -size * 0.26, -size * 0.068, size * 0.52, size * 0.136, 16);
-  ctx.fillStyle = '#DC2626';
+  const bannerGrad = ctx.createLinearGradient(0, -size * 0.068, 0, size * 0.068);
+  bannerGrad.addColorStop(0, '#E83333');
+  bannerGrad.addColorStop(1, '#B91C1C');
+  ctx.fillStyle = bannerGrad;
   ctx.fill();
-  ctx.strokeStyle = '#FFFFFF';
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = '#F8F5EE';
   ctx.lineWidth = 7;
   ctx.stroke();
   ctx.strokeStyle = '#1E293B';
@@ -1150,30 +1215,11 @@ export function buildCenterBoardTexture(size = 1024, anisotropy = 4): THREE.Canv
   return texture;
 }
 
-/** Creates a procedural dice face canvas texture with crisp recessed pips. */
-export function buildDieFaceTexture(pips: number): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#F8F5EE';
-  ctx.fillRect(0, 0, size, size);
-
-  // Soft beveled face border
-  ctx.strokeStyle = '#DED8CA';
-  ctx.lineWidth = 10;
-  drawRoundedRect(ctx, 10, 10, size - 20, size - 20, 34);
-  ctx.stroke();
-
-  const pipColor = pips === 1 ? '#B91C1C' : '#181B22';
-  const r = pips === 1 ? 28 : 22;
+const DIE_PIP_COORDS = (size: number): Record<number, [number, number][]> => {
   const c = size / 2;
   const lo = 68;
   const hi = size - 68;
-
-  const coords: Record<number, [number, number][]> = {
+  return {
     1: [[c, c]],
     2: [[lo, lo], [hi, hi]],
     3: [[lo, lo], [c, c], [hi, hi]],
@@ -1181,13 +1227,140 @@ export function buildDieFaceTexture(pips: number): THREE.CanvasTexture {
     5: [[lo, lo], [hi, lo], [c, c], [lo, hi], [hi, hi]],
     6: [[lo, lo], [hi, lo], [lo, c], [hi, c], [lo, hi], [hi, hi]],
   };
+};
+
+/** Creates a tactile warm-ivory dice face texture with beveled shading & deep recessed pips. */
+export function buildDieFaceTexture(pips: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Rich warm ivory gradient so faces never clip flat white under key lighting
+  const faceGrad = ctx.createRadialGradient(size * 0.45, size * 0.42, 16, size * 0.5, size * 0.5, size * 0.72);
+  faceGrad.addColorStop(0, '#F5EFE2');
+  faceGrad.addColorStop(0.65, '#E4D8C1');
+  faceGrad.addColorStop(1, '#CBBBA0');
+  ctx.fillStyle = faceGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Carved inner bevel groove border
+  ctx.strokeStyle = 'rgba(110, 92, 68, 0.34)';
+  ctx.lineWidth = 10;
+  drawRoundedRect(ctx, 11, 11, size - 22, size - 22, 34);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 252, 245, 0.55)';
+  ctx.lineWidth = 3;
+  drawRoundedRect(ctx, 18, 18, size - 36, size - 36, 28);
+  ctx.stroke();
+
+  const isOne = pips === 1;
+  const pipOuter = isOne ? '#7F1D1D' : '#0B0F17';
+  const pipInner = isOne ? '#DC2626' : '#1E2532';
+  const r = isOne ? 29 : 23;
+  const coords = DIE_PIP_COORDS(size);
 
   for (const [px, py] of coords[pips] ?? []) {
+    // Subtle dark cavity rim shadow
+    ctx.beginPath();
+    ctx.arc(px, py + 1.5, r + 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(68, 54, 38, 0.34)';
+    ctx.fill();
+
+    // Recessed glossy pip bowl
+    const pipGrad = ctx.createRadialGradient(px - r * 0.22, py + r * 0.2, r * 0.15, px, py, r);
+    pipGrad.addColorStop(0, pipInner);
+    pipGrad.addColorStop(0.75, pipOuter);
+    pipGrad.addColorStop(1, '#05070B');
     ctx.beginPath();
     ctx.arc(px, py, r, 0, Math.PI * 2);
-    ctx.fillStyle = pipColor;
+    ctx.fillStyle = pipGrad;
+    ctx.fill();
+
+    // Crisp rim highlight on opposite inner wall
+    ctx.beginPath();
+    ctx.arc(px, py + r * 0.12, r * 0.85, Math.PI * 0.15, Math.PI * 0.85);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Creates a matching grayscale bump map so carved dice pips catch real directional light. */
+export function buildDieBumpTexture(pips: number): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Raised flat face
+  ctx.fillStyle = '#E8E8E8';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle rounded edge falloff
+  ctx.strokeStyle = '#B8B8B8';
+  ctx.lineWidth = 14;
+  drawRoundedRect(ctx, 8, 8, size - 16, size - 16, 34);
+  ctx.stroke();
+
+  const r = pips === 1 ? 31 : 25;
+  const coords = DIE_PIP_COORDS(size);
+
+  for (const [px, py] of coords[pips] ?? []) {
+    const grad = ctx.createRadialGradient(px, py, r * 0.25, px, py, r + 4);
+    grad.addColorStop(0, '#101010');
+    grad.addColorStop(0.7, '#303030');
+    grad.addColorStop(1, '#E8E8E8');
+    ctx.beginPath();
+    ctx.arc(px, py, r + 4, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
     ctx.fill();
   }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Creates a sleek illuminated architectural window facade texture for Global HQ towers. */
+export function buildHQWindowTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 192;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, '#3B6BA5');
+  grad.addColorStop(0.5, '#1D3B63');
+  grad.addColorStop(1, '#0F1E33');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  const cols = 4;
+  const rows = 7;
+  const padX = 12;
+  const padY = 12;
+  const cellW = (w - padX * 2) / cols;
+  const cellH = (h - padY * 2) / rows;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const lit = (r * 7 + c * 3) % 5 !== 0;
+      ctx.fillStyle = lit ? ((r + c) % 3 === 0 ? '#FDE68A' : '#BAE6FD') : '#0B1524';
+      ctx.globalAlpha = lit ? 0.85 : 0.7;
+      ctx.fillRect(padX + c * cellW + 3, padY + r * cellH + 3, cellW - 6, cellH - 7);
+    }
+  }
+  ctx.globalAlpha = 1;
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

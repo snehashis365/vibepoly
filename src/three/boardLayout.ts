@@ -202,3 +202,71 @@ export function getTokenSlotPosition(
     z: tile.z + tile.tangentZ * tOff + tile.inwardZ * iOff,
   };
 }
+
+export interface DiceLandingSpots {
+  die1: { x: number; z: number; yaw: number };
+  die2: { x: number; z: number; yaw: number };
+  center: { x: number; z: number };
+  throwOffset: { x: number; z: number };
+}
+
+/**
+ * Computes deterministic, non-overlapping dice landing coordinates spread across the
+ * entire open center felt (seeded from animSeed so all P2P clients see identical landings).
+ */
+export function computeDiceLandingSpots(animSeed: number): DiceLandingSpots {
+  let s = (Math.floor(animSeed) ^ 0x9e3779b9) >>> 0;
+  const rand = () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+
+  // Center felt interior spans [-8, +8]; clamp centers inside [-5.4, +5.4] so dice + shadows never touch tiles
+  const minBound = -5.4;
+  const maxBound = 5.4;
+  const clamp = (v: number) => Math.max(minBound, Math.min(maxBound, v));
+
+  // Bias gently away from dead-center banner overlap while covering all 4 quadrants
+  const cx = (rand() * 2 - 1) * 4.3;
+  const cz = (rand() * 2 - 1) * 4.3;
+  const angle = rand() * Math.PI * 2;
+  const sep = 1.8 + rand() * 0.9; // always wider than die diagonal (~1.53)
+  const dx = Math.cos(angle) * (sep / 2);
+  const dz = Math.sin(angle) * (sep / 2);
+
+  let x1 = clamp(cx - dx);
+  let z1 = clamp(cz - dz);
+  let x2 = clamp(cx + dx);
+  let z2 = clamp(cz + dz);
+
+  // Guarantee minimum separation even if both dice hit a wall clamp
+  const dist = Math.hypot(x2 - x1, z2 - z1);
+  if (dist < 1.7) {
+    const ux = dist > 0.01 ? (x2 - x1) / dist : 1;
+    const uz = dist > 0.01 ? (z2 - z1) / dist : 0;
+    const midX = (x1 + x2) / 2;
+    const midZ = (z1 + z2) / 2;
+    x1 = clamp(midX - ux * 0.95);
+    z1 = clamp(midZ - uz * 0.95);
+    x2 = clamp(midX + ux * 0.95);
+    z2 = clamp(midZ + uz * 0.95);
+    if (Math.hypot(x2 - x1, z2 - z1) < 1.7) {
+      x1 = clamp(midX - (midX > 0 ? 1.85 : 0));
+      x2 = clamp(x1 + 1.85);
+    }
+  }
+
+  // Incoming throw offset from the opposite side so the roll sweeps across the center felt
+  const throwAngle = angle + Math.PI * (0.45 + rand() * 0.35);
+  const throwDist = 1.8 + rand() * 1.4;
+
+  return {
+    die1: { x: x1, z: z1, yaw: (rand() - 0.5) * 1.3 },
+    die2: { x: x2, z: z2, yaw: (rand() - 0.5) * 1.3 },
+    center: { x: (x1 + x2) / 2, z: (z1 + z2) / 2 },
+    throwOffset: {
+      x: Math.cos(throwAngle) * throwDist,
+      z: Math.sin(throwAngle) * throwDist,
+    },
+  };
+}

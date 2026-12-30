@@ -129,8 +129,8 @@ export function CasinoModal({ player, canAct, onPlay, onSkip }: CasinoModalProps
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-[3px]">
-      <div className="w-full max-w-[440px] rounded-2xl bg-[#1A1328] border-2 border-[#FACC15]/70 shadow-2xl overflow-hidden text-[#F8FAFC]">
+    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4 bg-black/65 backdrop-blur-[3px]">
+      <div className="w-full max-w-[440px] max-h-[90dvh] overflow-y-auto rounded-t-2xl md:rounded-2xl pb-[env(safe-area-inset-bottom)] md:pb-0 bg-[#1A1328] border-t-2 border-x-2 md:border-2 border-[#FACC15]/70 shadow-2xl text-[#F8FAFC]">
         {/* Header */}
         <div className="px-5 py-3.5 bg-gradient-to-r from-[#3B0764] via-[#581C87] to-[#3B0764] border-b border-[#FACC15]/30 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">

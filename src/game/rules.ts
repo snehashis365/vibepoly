@@ -10,6 +10,7 @@ import { GROUP_LABELS } from './boardData';
 import { formatINR } from './currency';
 import type {
   BotDifficulty,
+  GameEvent,
   GameMode,
   GameState,
   HouseRules,
@@ -741,6 +742,24 @@ export function formatActiveCardForViewer(
   }
 
   if (eff.type === 'go_to_audit') {
+    if (card.id === 'sys-jail-doubles') {
+      return {
+        headline: isActor ? `3 Doubles — Go to Jail!` : `${playerName} rolled 3 doubles!`,
+        message: isActor
+          ? `You rolled three doubles in a row! Go directly to Jail without collecting Payday.`
+          : `${playerName} rolled three doubles in a row and is headed straight to Jail.`,
+        personalNote: null,
+      };
+    }
+    if (card.id === 'sys-jail-corner') {
+      return {
+        headline: isActor ? `Go to Jail!` : `${playerName} landed on Go to Jail!`,
+        message: isActor
+          ? `Go directly to Jail. Do not pass Payday or collect salary.`
+          : `${playerName} was caught on Go to Jail and is headed straight to Jail.`,
+        personalNote: null,
+      };
+    }
     return {
       headline: isActor ? `You were sent to Jail!` : `${playerName} was sent to Jail!`,
       message: isActor
@@ -782,6 +801,47 @@ export function shouldShowRentPopupForViewer(
   const payer = state.players.find((p) => p.id === payerId);
   const owner = state.players.find((p) => p.id === ownerId);
   return Boolean((payer && !payer.isBot) || (owner && !owner.isBot));
+}
+
+/**
+ * Separates secondary card/jail redirect TOKEN_MOVED events from the initial dice roll hop
+ * so players see the surprise dialog first while their piece waits on the trigger space.
+ */
+export function splitEventsForDialogDelay(events: GameEvent[]): {
+  immediateEvents: GameEvent[];
+  deferredMoveEvents: GameEvent[];
+  heldPositions: Record<string, number>;
+} {
+  const cardIdx = events.findIndex((e) => e.type === 'CARD_DRAWN');
+  const hasAudit = events.some((e) => e.type === 'PLAYER_AUDITED');
+  if (cardIdx === -1 && !hasAudit) {
+    return { immediateEvents: events, deferredMoveEvents: [], heldPositions: {} };
+  }
+
+  const immediateEvents: GameEvent[] = [];
+  const deferredMoveEvents: GameEvent[] = [];
+  const heldPositions: Record<string, number> = {};
+
+  events.forEach((ev, idx) => {
+    const isCardRedirect = cardIdx !== -1 && idx > cardIdx && ev.type === 'TOKEN_MOVED';
+    const isJailTeleport =
+      cardIdx === -1 &&
+      hasAudit &&
+      ev.type === 'TOKEN_MOVED' &&
+      ev.instant === true &&
+      ev.to === 10;
+
+    if (isCardRedirect || isJailTeleport) {
+      deferredMoveEvents.push(ev);
+      if (typeof heldPositions[ev.playerId] !== 'number') {
+        heldPositions[ev.playerId] = ev.from;
+      }
+    } else {
+      immediateEvents.push(ev);
+    }
+  });
+
+  return { immediateEvents, deferredMoveEvents, heldPositions };
 }
 
 export function normalizeLobbyName(raw: string): string {

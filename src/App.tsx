@@ -21,6 +21,7 @@ import { CasinoModal } from './components/CasinoModal';
 import { DebtModal } from './components/DebtModal';
 import { DeedModal } from './components/DeedModal';
 import { LobbyModal } from './components/LobbyModal';
+import { MobileFocusSpaceCard } from './components/MobileFocusSpaceCard';
 import { RentModal, type RentPopupData } from './components/RentModal';
 import { RosterTradeDrawer } from './components/RosterTradeDrawer';
 import { TradeModal } from './components/TradeModal';
@@ -48,6 +49,7 @@ import {
   getSpaceTradeValue,
   isBotProxiedPlayer,
   shouldShowRentPopupForViewer,
+  splitEventsForDialogDelay,
   summarizeTradeValue,
   type LocalSeatConfig,
 } from './game/rules';
@@ -204,6 +206,7 @@ export default function App() {
   const [isAnimatingMove, setIsAnimatingMove] = useState(false);
   const [debtModalOpen, setDebtModalOpen] = useState(false);
   const [rentPopup, setRentPopup] = useState<RentPopupData | null>(null);
+  const [heldTokenPositions, setHeldTokenPositions] = useState<Record<string, number>>({});
   const [rejoinCandidate, setRejoinCandidate] = useState<{
     session: ActiveP2PSession;
     snapshot: GameState;
@@ -221,6 +224,7 @@ export default function App() {
   const lastNonBirdPresetRef = useRef<CameraPreset>('overview');
   const isReconnectingRef = useRef(false);
   const moveTimerRef = useRef<number | null>(null);
+  const pendingRedirectRef = useRef<GameEvent[] | null>(null);
   const p2pRef = useRef<P2PRoomClient | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastRollWarnRef = useRef<number | null>(null);
@@ -253,20 +257,46 @@ export default function App() {
       }
       stateRef.current = res.state;
       setGameState(res.state);
-      if (res.events.length > 0) {
-        playEventSounds(res.events);
-        setEventBatch((prev) => ({ events: res.events, version: prev.version + 1 }));
+      // Release any deferred card/jail teleport move right when its dialog is dismissed
+      if (action.type === 'DISMISS_CARD' && pendingRedirectRef.current) {
+        const deferred = [...pendingRedirectRef.current, ...res.events];
+        pendingRedirectRef.current = null;
+        setHeldTokenPositions({});
+        playEventSounds(deferred);
+        setEventBatch((prev) => ({ events: deferred, version: prev.version + 1 }));
+        const hopSteps = deferred.reduce(
+          (sum, e) => (e.type === 'TOKEN_MOVED' ? sum + e.path.length : sum),
+          0
+        );
+        const fallbackMs = show3DRef.current
+          ? Math.min(4800, 180 + hopSteps * 180 + 450)
+          : Math.min(900, 120 + hopSteps * 45);
+        setIsAnimatingMove(true);
+        if (moveTimerRef.current) window.clearTimeout(moveTimerRef.current);
+        moveTimerRef.current = window.setTimeout(() => {
+          moveTimerRef.current = null;
+          setIsAnimatingMove(false);
+        }, fallbackMs);
+      } else if (res.events.length > 0) {
+        const { immediateEvents, deferredMoveEvents, heldPositions } =
+          splitEventsForDialogDelay(res.events);
+        if (deferredMoveEvents.length > 0) {
+          pendingRedirectRef.current = deferredMoveEvents;
+          setHeldTokenPositions(heldPositions);
+        }
+        playEventSounds(immediateEvents);
+        setEventBatch((prev) => ({ events: immediateEvents, version: prev.version + 1 }));
 
-        // Gate post-roll modals & prompts until dice tumble + piece hop complete
-        const hasMove = res.events.some(
+        // Gate post-roll modals & prompts until dice tumble + initial piece hop complete
+        const hasMove = immediateEvents.some(
           (e) => e.type === 'DICE_ROLLED' || e.type === 'TOKEN_MOVED'
         );
         if (hasMove) {
-          const hopSteps = res.events.reduce(
+          const hopSteps = immediateEvents.reduce(
             (sum, e) => (e.type === 'TOKEN_MOVED' ? sum + e.path.length : sum),
             0
           );
-          const hasDice = res.events.some((e) => e.type === 'DICE_ROLLED');
+          const hasDice = immediateEvents.some((e) => e.type === 'DICE_ROLLED');
           const fallbackMs = show3DRef.current
             ? Math.min(4800, (hasDice ? 1200 : 120) + hopSteps * 180 + 450)
             : Math.min(900, 120 + hopSteps * 45);
@@ -535,6 +565,37 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [gameState.phase, selectedSpaceIndex, tradeTarget, rentPopup]);
 
+  // Auto-collapse side drawers when viewport shrinks/rotates below desktop width (1200px)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 1200px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      if (!e.matches) {
+        setAssetsOpen(false);
+        setRosterOpen(false);
+      }
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Re-sync P2P state when returning to a backgrounded mobile tab
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      const client = p2pRef.current;
+      const cur = stateRef.current;
+      if (!client || cur.mode !== 'p2p' || cur.phase === 'lobby' || cur.phase === 'game_over') return;
+      const peerId = client.getPeerId();
+      if (peerId) {
+        applyAction({ type: 'RECONNECT_PLAYER', playerId: profileRef.current.id, peerId }, true);
+      }
+      client.requestMajoritySync();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [applyAction]);
+
   // Cleanup P2P room on unmount
   useEffect(() => {
     return () => {
@@ -543,6 +604,26 @@ export default function App() {
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       if (moveTimerRef.current) window.clearTimeout(moveTimerRef.current);
     };
+  }, []);
+
+  const toggleAssetsDrawer = useCallback(() => {
+    setAssetsOpen((prev) => {
+      const next = !prev;
+      if (next && typeof window !== 'undefined' && window.innerWidth < 1024) {
+        setRosterOpen(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleRosterDrawer = useCallback(() => {
+    setRosterOpen((prev) => {
+      const next = !prev;
+      if (next && typeof window !== 'undefined' && window.innerWidth < 1024) {
+        setAssetsOpen(false);
+      }
+      return next;
+    });
   }, []);
 
   const debtHighlightIndices = useMemo(() => {
@@ -980,6 +1061,7 @@ export default function App() {
           events={eventBatch.events}
           eventVersion={eventBatch.version}
           debtHighlightIndices={debtHighlightIndices}
+          heldTokenPositions={heldTokenPositions}
           graphicsTier={graphicsTier}
           cameraPreset={cameraPreset}
           cameraTrigger={cameraTrigger}
@@ -1041,24 +1123,27 @@ export default function App() {
         <>
           {/* Slim Top Status Strip */}
           {!hudHidden && (
-            <header className="fixed top-2.5 left-1/2 -translate-x-1/2 z-20 max-w-[96vw] flex items-center gap-3 px-3.5 py-1.5 rounded-xl bg-[#151920]/94 border border-[#2D333D] shadow-lg text-xs pointer-events-auto">
+            <header className="fixed top-[max(0.625rem,env(safe-area-inset-top))] md:top-2.5 left-1/2 -translate-x-1/2 z-20 max-w-[96vw] flex items-center gap-2 md:gap-3 px-2.5 md:px-3.5 py-1.5 rounded-xl bg-[#151920]/94 border border-[#2D333D] shadow-lg text-xs pointer-events-auto">
               <span className="font-display font-extrabold tracking-tight text-sm whitespace-nowrap">
-                VibePoly <span className="text-[#D4A14A]">3D</span>
+                VibePoly <span className="text-[#D4A14A] hidden sm:inline">3D</span>
               </span>
 
-              <span className="h-3.5 w-px bg-[#2D333D]" />
+              <span className="h-3.5 w-px bg-[#2D333D] shrink-0" />
 
-              <span className="font-mono text-[#9DA5B4] tabular-nums whitespace-nowrap">
-                Turn {gameState.turnNumber}
+              <span className="font-mono text-[#9DA5B4] tabular-nums whitespace-nowrap shrink-0">
+                <span className="sm:hidden">T{gameState.turnNumber}</span>
+                <span className="hidden sm:inline">Turn {gameState.turnNumber}</span>
               </span>
 
               {activePlayer && (
-                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <div className="flex items-center gap-1.5 min-w-0 whitespace-nowrap">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
                     style={{ backgroundColor: activePlayer.accentColor }}
                   />
-                  <span className="font-semibold text-[#F2F4F7]">{activePlayer.name}</span>
+                  <span className="font-semibold text-[#F2F4F7] max-w-[96px] sm:max-w-none truncate">
+                    {activePlayer.name}
+                  </span>
                 </div>
               )}
 
@@ -1107,14 +1192,59 @@ export default function App() {
             </header>
           )}
 
-          {/* Sidebars */}
+          {/* Portrait-Mobile Live Space Focus Strip + Toast Stack (hidden >= 768px) */}
+          {!hudHidden && gameState.phase !== 'game_over' && (
+            <div className="md:hidden fixed top-[max(3.6rem,calc(env(safe-area-inset-top)+3rem))] inset-x-0 z-20 flex flex-col items-center gap-2 px-3 pointer-events-none">
+              {!assetsOpen &&
+                !rosterOpen &&
+                selectedSpaceIndex === null &&
+                !tradeTarget &&
+                !rentPopup &&
+                !gameState.activeCard &&
+                !debtModalOpen &&
+                !gameState.pendingCasinoPlayerId &&
+                !gameState.activeAuction &&
+                !gameState.activeDisconnectVote &&
+                incomingTrades.length === 0 && (
+                  <MobileFocusSpaceCard
+                    state={gameState}
+                    actingPlayerId={actingPlayerId}
+                    onInspect={(idx) => setSelectedSpaceIndex(idx)}
+                    onTradeWithOwner={(ownerId, idx) =>
+                      setTradeTarget({ toPlayerId: ownerId, initialRequestSpaceIndex: idx })
+                    }
+                  />
+                )}
+              {toast && (
+                <div
+                  role="status"
+                  className="max-w-[92vw] text-center px-4 py-2 rounded-lg bg-[#1E242E] border border-[#D4A14A]/60 text-xs font-medium text-[#F2F4F7] shadow-xl pointer-events-none"
+                >
+                  {toast}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Sidebars / Mobile Bottom Sheets */}
           {!hudHidden && (
             <>
+              {(assetsOpen || rosterOpen) && (
+                <div
+                  aria-hidden="true"
+                  onClick={() => {
+                    setAssetsOpen(false);
+                    setRosterOpen(false);
+                  }}
+                  className="md:hidden fixed inset-0 z-[24] bg-black/55 pointer-events-auto"
+                />
+              )}
+
               <AssetsDrawer
                 state={gameState}
                 playerId={actingPlayerId}
                 open={assetsOpen}
-                onToggleOpen={() => setAssetsOpen((o) => !o)}
+                onToggleOpen={toggleAssetsDrawer}
                 onSelectSpace={(idx) => setSelectedSpaceIndex(idx)}
                 onBuild={(idx) =>
                   actingPlayerId &&
@@ -1152,7 +1282,7 @@ export default function App() {
                 selfPlayerId={profile.id}
                 isHost={isHostClient}
                 open={rosterOpen}
-                onToggleOpen={() => setRosterOpen((o) => !o)}
+                onToggleOpen={toggleRosterDrawer}
                 onOpenTrade={(opponentId) => setTradeTarget({ toPlayerId: opponentId })}
                 onProposeDisconnectPolicy={(targetPlayerId: string, policy: DisconnectPolicy) =>
                   applyAction(
@@ -1483,6 +1613,18 @@ export default function App() {
             view2D={!show3D}
             muted={muted}
             hudHidden={hudHidden}
+            actingPlayerCash={
+              actingPlayerId
+                ? (gameState.players.find((p) => p.id === actingPlayerId)?.cash ?? null)
+                : null
+            }
+            pendingBadgeCount={
+              incomingTrades.length + (gameState.activeDisconnectVote ? 1 : 0)
+            }
+            assetsOpen={assetsOpen}
+            rosterOpen={rosterOpen}
+            onToggleAssets={toggleAssetsDrawer}
+            onToggleRoster={toggleRosterDrawer}
             onRoll={handleRoll}
             onBuy={() =>
               actingPlayerId &&
@@ -1881,11 +2023,15 @@ export default function App() {
         </div>
       )}
 
-      {/* Brief Validation / Notification Toast */}
+      {/* Brief Validation / Notification Toast (desktop/tablet >= 768px, plus lobby/hudHidden fallback on mobile) */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-18 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-[#1E242E] border border-[#D4A14A]/60 text-xs font-medium text-[#F2F4F7] shadow-xl pointer-events-none"
+          className={`${
+            gameState.phase !== 'lobby' && gameState.phase !== 'game_over' && !hudHidden
+              ? 'hidden md:block'
+              : 'block'
+          } fixed top-[max(3.6rem,calc(env(safe-area-inset-top)+3rem))] bottom-auto md:top-auto md:bottom-18 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] text-center px-4 py-2 rounded-lg bg-[#1E242E] border border-[#D4A14A]/60 text-xs font-medium text-[#F2F4F7] shadow-xl pointer-events-none`}
         >
           {toast}
         </div>

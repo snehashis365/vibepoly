@@ -18,8 +18,9 @@ export function CardModal({
   autoCloseMs,
   onDismiss,
 }: CardModalProps) {
+  const isJail = activeCard.card.effect.type === 'go_to_audit';
   const isNews = activeCard.card.deck === 'market_news';
-  const accent = isNews ? '#EA580C' : '#0D9488';
+  const accent = isJail ? '#DC2626' : isNews ? '#EA580C' : '#0D9488';
   const view = formatActiveCardForViewer(activeCard, viewerPlayerId, players);
   const isPositive = Boolean(view.personalNote?.startsWith('+'));
   const [barStarted, setBarStarted] = useState(false);
@@ -47,14 +48,17 @@ export function CardModal({
           style={{ backgroundColor: accent }}
         >
           <span className="font-mono text-xs font-extrabold tracking-wider uppercase">
-            {isNews ? 'Market News' : 'SMS Alert!'}
+            {isJail ? 'Go to Jail' : isNews ? 'Market News' : 'SMS Alert!'}
           </span>
           <span className="text-xs font-semibold opacity-95 truncate">{activeCard.playerName}</span>
         </div>
         <div className="p-6 text-center space-y-3">
           <div className="flex justify-center">
             <div className="p-2 rounded-2xl bg-[#F4F1EA] border border-[#E5DEC9] shadow-inner">
-              <SpecialTileArt kind={isNews ? 'market_news' : 'bank_statement'} size={64} />
+              <SpecialTileArt
+                kind={isJail ? 'go_to_audit' : isNews ? 'market_news' : 'bank_statement'}
+                size={64}
+              />
             </div>
           </div>
           <h3 className="font-display font-extrabold text-xl text-[#181B22] leading-snug">

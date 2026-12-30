@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronLeft, ChevronRight, Clock, Pencil, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Clock, Pencil, Trash2, X } from 'lucide-react';
 import { formatMoney, getActivePlayer, getDisconnectPolicy } from '../game/rules';
 import type { DisconnectPolicy, GameState, TradeOffer } from '../game/types';
 
@@ -40,7 +40,7 @@ export function RosterTradeDrawer({
         type="button"
         onClick={onToggleOpen}
         aria-label="Open Players and Trade sidebar"
-        className="fixed right-3 top-14 z-20 flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#151920]/94 border border-[#2D333D] text-xs font-semibold text-[#F2F4F7] hover:border-[#D4A14A]/60 transition-colors cursor-pointer pointer-events-auto"
+        className="hidden md:flex fixed right-3 top-14 z-20 items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#151920]/94 border border-[#2D333D] text-xs font-semibold text-[#F2F4F7] hover:border-[#D4A14A]/60 transition-colors cursor-pointer pointer-events-auto"
       >
         <ChevronLeft className="w-3.5 h-3.5 text-[#D4A14A]" />
         <span>Players</span>
@@ -56,17 +56,22 @@ export function RosterTradeDrawer({
   return (
     <aside
       aria-label="Players and live feed"
-      className="fixed right-3 top-14 bottom-20 z-20 w-[240px] max-w-[82vw] flex flex-col rounded-xl bg-[#151920]/94 border border-[#2D333D] shadow-2xl pointer-events-auto overflow-hidden"
+      className="fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[25] max-h-[60dvh] rounded-t-2xl border-t border-x border-[#2D333D] bg-[#151920]/98 md:inset-x-auto md:right-3 md:top-14 md:bottom-20 md:max-h-none md:w-[240px] md:max-w-[82vw] md:rounded-xl md:border md:pb-0 md:z-20 md:bg-[#151920]/94 flex flex-col shadow-2xl pointer-events-auto overflow-hidden"
     >
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[#2D333D]">
+      {/* Mobile sheet handle */}
+      <div className="flex justify-center pt-2 pb-1 md:hidden">
+        <span className="w-10 h-1 rounded-full bg-[#3A4150]" />
+      </div>
+      <div className="flex items-center justify-between px-4 md:px-3.5 py-2 md:py-2.5 border-b border-[#2D333D]">
         <span className="font-display font-bold text-sm">Players & Activity</span>
         <button
           type="button"
           onClick={onToggleOpen}
           aria-label="Collapse Players sidebar"
-          className="p-1 rounded hover:bg-[#232833] text-[#9DA5B4] hover:text-[#F2F4F7] cursor-pointer"
+          className="p-1.5 md:p-1 rounded-lg md:rounded hover:bg-[#232833] text-[#9DA5B4] hover:text-[#F2F4F7] cursor-pointer"
         >
-          <ChevronRight className="w-4 h-4" />
+          <ChevronRight className="hidden md:block w-4 h-4" />
+          <X className="md:hidden w-4 h-4" />
         </button>
       </div>
 
@@ -152,9 +157,9 @@ export function RosterTradeDrawer({
                     onClick={() => onOpenTrade(p.id)}
                     title={`Trade with ${p.name}`}
                     aria-label={`Trade with ${p.name}`}
-                    className="p-1.5 rounded-md bg-[#262C37] text-[#D4A14A] hover:bg-[#323A49] cursor-pointer shrink-0"
+                    className="p-2 md:p-1.5 rounded-md bg-[#262C37] text-[#D4A14A] hover:bg-[#323A49] cursor-pointer shrink-0"
                   >
-                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                    <ArrowLeftRight className="w-4 h-4 md:w-3.5 md:h-3.5" />
                   </button>
                 )}
               </div>

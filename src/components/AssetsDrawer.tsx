@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Minus, Plus, X } from 'lucide-react';
 import { GROUP_COLORS, GROUP_LABELS } from '../game/boardData';
 import {
   calculateNetWorth,
@@ -65,7 +65,7 @@ export function AssetsDrawer({
         type="button"
         onClick={onToggleOpen}
         aria-label="Open Assets sidebar"
-        className="fixed left-3 top-14 z-20 flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#151920]/94 border border-[#2D333D] text-xs font-semibold text-[#F2F4F7] hover:border-[#D4A14A]/60 transition-colors cursor-pointer pointer-events-auto"
+        className="hidden md:flex fixed left-3 top-14 z-20 items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#151920]/94 border border-[#2D333D] text-xs font-semibold text-[#F2F4F7] hover:border-[#D4A14A]/60 transition-colors cursor-pointer pointer-events-auto"
       >
         <span>Assets</span>
         <ChevronRight className="w-3.5 h-3.5 text-[#D4A14A]" />
@@ -86,9 +86,13 @@ export function AssetsDrawer({
   return (
     <aside
       aria-label="Assets"
-      className="fixed left-3 top-14 bottom-20 z-20 w-[240px] max-w-[82vw] flex flex-col rounded-xl bg-[#151920]/94 border border-[#2D333D] shadow-2xl pointer-events-auto overflow-hidden"
+      className="fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[25] max-h-[60dvh] rounded-t-2xl border-t border-x border-[#2D333D] bg-[#151920]/98 md:inset-x-auto md:left-3 md:top-14 md:bottom-20 md:max-h-none md:w-[240px] md:max-w-[82vw] md:rounded-xl md:border md:pb-0 md:z-20 md:bg-[#151920]/94 flex flex-col shadow-2xl pointer-events-auto overflow-hidden"
     >
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[#2D333D]">
+      {/* Mobile sheet handle */}
+      <div className="flex justify-center pt-2 pb-1 md:hidden">
+        <span className="w-10 h-1 rounded-full bg-[#3A4150]" />
+      </div>
+      <div className="flex items-center justify-between px-4 md:px-3.5 py-2 md:py-2.5 border-b border-[#2D333D]">
         <div className="flex items-center gap-2 min-w-0">
           {player && (
             <span
@@ -104,9 +108,10 @@ export function AssetsDrawer({
           type="button"
           onClick={onToggleOpen}
           aria-label="Collapse Assets sidebar"
-          className="p-1 rounded hover:bg-[#232833] text-[#9DA5B4] hover:text-[#F2F4F7] cursor-pointer"
+          className="p-1.5 md:p-1 rounded-lg md:rounded hover:bg-[#232833] text-[#9DA5B4] hover:text-[#F2F4F7] cursor-pointer"
         >
-          <ChevronLeft className="w-4 h-4" />
+          <ChevronLeft className="hidden md:block w-4 h-4" />
+          <X className="md:hidden w-4 h-4" />
         </button>
       </div>
 
@@ -252,9 +257,9 @@ export function AssetsDrawer({
                                 title={sellCheck.reason ?? `Sell upgrade (+${formatMoney(Math.floor(space.buildCost / 2))})`}
                                 aria-label={`Sell upgrade on ${space.name}`}
                                 onClick={() => onSell(space.index)}
-                                className="w-6 h-6 flex items-center justify-center rounded bg-[#262C37] text-[#F2F4F7] hover:bg-[#323A49] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                className="w-8 h-8 md:w-6 md:h-6 flex items-center justify-center rounded bg-[#262C37] text-[#F2F4F7] hover:bg-[#323A49] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                               >
-                                <Minus className="w-3 h-3" />
+                                <Minus className="w-3.5 h-3.5 md:w-3 md:h-3" />
                               </button>
                               <button
                                 type="button"
@@ -262,9 +267,9 @@ export function AssetsDrawer({
                                 title={buildCheck.reason ?? `Upgrade (-${formatMoney(space.buildCost)})`}
                                 aria-label={`Build upgrade on ${space.name}`}
                                 onClick={() => onBuild(space.index)}
-                                className="w-6 h-6 flex items-center justify-center rounded bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                className="w-8 h-8 md:w-6 md:h-6 flex items-center justify-center rounded bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
                               >
-                                <Plus className="w-3 h-3" />
+                                <Plus className="w-3.5 h-3.5 md:w-3 md:h-3" />
                               </button>
                             </>
                           )}
@@ -280,7 +285,7 @@ export function AssetsDrawer({
                             onClick={() =>
                               space.mortgaged ? onUnmortgage(space.index) : onMortgage(space.index)
                             }
-                            className={`px-1.5 h-6 rounded text-[10px] font-mono font-bold cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${
+                            className={`px-2.5 md:px-1.5 h-8 md:h-6 rounded text-xs md:text-[10px] font-mono font-bold cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${
                               space.mortgaged
                                 ? 'bg-[#2E8555] text-white'
                                 : 'bg-[#262C37] text-[#D4A14A] hover:bg-[#323A49]'

@@ -7,13 +7,20 @@ interface BrandLogoProps {
   size?: number;
   className?: string;
   alt?: string;
+  compactPad?: boolean;
 }
 
 /**
  * Renders the locally bundled real-life SVG brand logo asset,
  * with procedural Canvas2D fallback only if the asset fails to decode.
  */
-export function BrandLogo({ spaceIndex, size = 28, className = '', alt = '' }: BrandLogoProps) {
+export function BrandLogo({
+  spaceIndex,
+  size = 28,
+  className = '',
+  alt = '',
+  compactPad = false,
+}: BrandLogoProps) {
   const meta = BRAND_LOGO_URLS[spaceIndex];
   const [failed, setFailed] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -50,7 +57,8 @@ export function BrandLogo({ spaceIndex, size = 28, className = '', alt = '' }: B
     );
   }
 
-  const padPx = Math.max(1, Math.round(size * (meta.pad ?? 0.08)));
+  const padFrac = compactPad ? Math.min(meta.pad ?? 0.08, 0.03) : (meta.pad ?? 0.08);
+  const padPx = compactPad ? Math.round(size * padFrac) : Math.max(1, Math.round(size * padFrac));
   const radiusPct = Math.round((meta.radius ?? 0.16) * 100);
 
   return (

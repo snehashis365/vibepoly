@@ -263,14 +263,14 @@ export function TradeModal({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-[#0C0F14]/75 p-4"
+      className="fixed inset-0 z-40 flex items-end md:items-center justify-center bg-[#0C0F14]/75 p-0 md:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="Trade builder"
     >
       <div
-        className="w-full max-w-[760px] rounded-xl bg-[#151920] border border-[#2D333D] shadow-2xl overflow-hidden text-[#F2F4F7]"
+        className="w-full max-w-[760px] max-h-[92dvh] md:max-h-none flex flex-col rounded-t-2xl md:rounded-xl bg-[#151920] border-t border-x md:border border-[#2D333D] shadow-2xl overflow-hidden text-[#F2F4F7]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#2D333D]">
@@ -294,7 +294,7 @@ export function TradeModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-4 max-h-[72vh] overflow-y-auto vp-scroll">
+        <div className="p-4 md:p-5 space-y-4 flex-1 min-h-0 md:flex-none md:max-h-[72vh] overflow-y-auto vp-scroll">
           {/* Cash & Jail Pass Inputs Side-by-Side */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {/* Sender Cash */}
@@ -315,6 +315,7 @@ export function TradeModal({
                     <span className="text-[#9DA5B4] font-mono">₹</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       aria-label="Offer cash amount"
                       min={0}
                       max={fromPlayer.cash}
@@ -344,6 +345,7 @@ export function TradeModal({
                   <span>Jail Pass card(s) ({formatMoney(500)} est.)</span>
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     max={fromPlayer.waiverCards}
                     value={offerWaivers}
@@ -374,6 +376,7 @@ export function TradeModal({
                     <span className="text-[#9DA5B4] font-mono">₹</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       aria-label="Request cash amount"
                       min={0}
                       max={toPlayer.cash}
@@ -403,6 +406,7 @@ export function TradeModal({
                   <span>Jail Pass card(s) ({formatMoney(500)} est.)</span>
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     max={toPlayer.waiverCards}
                     value={requestWaivers}
@@ -492,8 +496,8 @@ export function TradeModal({
             )}
           </div>
 
-          {/* Live Side-by-Side Value Comparator */}
-          <div className="rounded-xl bg-[#1A202B] border border-[#2D333D] p-3.5 space-y-2.5">
+          {/* Live Side-by-Side Value Comparator (Desktop inside scroll area) */}
+          <div className="hidden md:block rounded-xl bg-[#1A202B] border border-[#2D333D] p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-display font-bold text-[#F2F4F7]">Trade Comparison</span>
               <div className="flex items-center gap-2 font-mono tabular-nums">
@@ -614,7 +618,79 @@ export function TradeModal({
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-[#2D333D]">
+        {/* Compact Pinned Mobile Trade Comparison Strip (< 768px, zero overlap over brand list) */}
+        <div className="md:hidden shrink-0 border-t border-[#2D333D] bg-[#191E28] px-4 py-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-display font-bold text-[#F2F4F7]">Comparison</span>
+            <span
+              className={`font-mono tabular-nums text-[11px] font-bold ${
+                summary.netForSender > 300
+                  ? 'text-[#86EFAC]'
+                  : summary.netForSender < -300
+                    ? 'text-[#FCA5A5]'
+                    : 'text-[#D4A14A]'
+              }`}
+            >
+              {summary.fairnessLabel}{' '}
+              {hasContent &&
+                `(${summary.netForSender >= 0 ? '+' : ''}${formatMoney(summary.netForSender)})`}
+            </span>
+          </div>
+
+          <div className="h-1.5 rounded-full bg-[#2A3140] overflow-hidden flex">
+            <div
+              className="h-full bg-[#EF4444]/85 transition-all"
+              style={{ width: `${offerSharePct}%` }}
+            />
+            <div
+              className="h-full bg-[#10B981]/85 transition-all"
+              style={{ width: `${100 - offerSharePct}%` }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+            <span className="text-[#FCA5A5] font-semibold">
+              Give {formatMoney(summary.offerTotal)}
+            </span>
+            <span className={gapExceeded ? 'text-[#FCA5A5] font-bold' : 'text-[#9DA5B4]'}>
+              Gap {formatMoney(validation.gap)}/{formatMoney(maxGap)}
+            </span>
+            <span className="text-[#86EFAC] font-semibold">
+              Get {formatMoney(summary.requestTotal)}
+            </span>
+          </div>
+
+          {(balanceAction || !isMyTurn) && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {balanceAction && (
+                <button
+                  type="button"
+                  disabled={balanceAction.disabled}
+                  onClick={balanceAction.apply}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-sans font-semibold bg-[#243044] border border-[#D4A14A]/60 text-[#FDE68A] disabled:opacity-40 cursor-pointer"
+                >
+                  <Scale className="w-3.5 h-3.5 text-[#D4A14A]" />
+                  <span>{balanceAction.label}</span>
+                </button>
+              )}
+              {!isMyTurn && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-mono text-[#93C5FD]">
+                  <Clock className="w-3 h-3" />
+                  Queues for turn
+                </span>
+              )}
+            </div>
+          )}
+
+          {hasContent && !validation.ok && validation.reason && (
+            <div className="flex items-start gap-1.5 rounded-md bg-[#450A0A]/90 border border-[#EF4444]/60 px-2.5 py-1.5 text-[10px] text-[#FEE2E2]">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[#FCA5A5] mt-0.5" />
+              <span>{validation.reason}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="shrink-0 flex items-center justify-end gap-2 px-4 md:px-5 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:py-3.5 border-t border-[#2D333D]">
           <button
             type="button"
             onClick={onClose}

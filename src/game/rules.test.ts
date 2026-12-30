@@ -35,9 +35,11 @@ import {
   isSkippedOfflinePlayer,
   mergeLobbyStates,
   shouldShowRentPopupForViewer,
+  splitEventsForDialogDelay,
   summarizeTradeValue,
   validateTradeOffer,
 } from './rules';
+import { computeDiceLandingSpots } from '../three/boardLayout';
 
 test('board has 40 unique indexed spaces with all requested Indian & global brands', () => {
   assert.equal(BOARD_SPACES.length, 40);
@@ -1003,4 +1005,79 @@ test('rent popup only displays to involved players and skips unrelated spectator
   assert.equal(shouldShowRentPopupForViewer(localState, 'local-p2', 'local-p1', 'local-p1'), true);
   // Bot payer -> Bot owner: hide (unrelated to human player)
   assert.equal(shouldShowRentPopupForViewer(localState, 'local-p2', 'local-p3', 'local-p1'), false);
+});
+
+test('computeDiceLandingSpots is deterministic, spreads across center felt, and keeps dice separated', () => {
+  const a = computeDiceLandingSpots(123456);
+  const b = computeDiceLandingSpots(123456);
+  assert.deepEqual(a, b);
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let seed = 1; seed <= 200; seed++) {
+    const spots = computeDiceLandingSpots(seed * 9973);
+    assert.ok(Math.abs(spots.die1.x) <= 5.4 && Math.abs(spots.die1.z) <= 5.4);
+    assert.ok(Math.abs(spots.die2.x) <= 5.4 && Math.abs(spots.die2.z) <= 5.4);
+    const sep = Math.hypot(spots.die2.x - spots.die1.x, spots.die2.z - spots.die1.z);
+    assert.ok(sep >= 1.69, `Expected dice separation >= 1.69, got ${sep} for seed ${seed}`);
+    minX = Math.min(minX, spots.center.x);
+    maxX = Math.max(maxX, spots.center.x);
+    minZ = Math.min(minZ, spots.center.z);
+    maxZ = Math.max(maxZ, spots.center.z);
+  }
+  assert.ok(minX < -2.5 && maxX > 2.5, 'Expected horizontal spread across center felt');
+  assert.ok(minZ < -2.5 && maxZ > 2.5, 'Expected vertical spread across center felt');
+});
+
+test('splitEventsForDialogDelay holds card redirects and jail teleports until dialog closes', () => {
+  const cardRedirect = splitEventsForDialogDelay([
+    { type: 'DICE_ROLLED', playerId: 'p1', die1: 2, die2: 5, animSeed: 42 },
+    { type: 'TOKEN_MOVED', playerId: 'p1', from: 0, to: 7, path: [1, 2, 3, 4, 5, 6, 7] },
+    { type: 'CARD_DRAWN', deck: 'market_news', title: 'Move back 3' },
+    { type: 'TOKEN_MOVED', playerId: 'p1', from: 7, to: 4, path: [6, 5, 4] },
+  ]);
+  assert.equal(cardRedirect.immediateEvents.length, 3);
+  assert.equal(cardRedirect.deferredMoveEvents.length, 1);
+  assert.equal(cardRedirect.heldPositions.p1, 7);
+
+  const jailCorner = splitEventsForDialogDelay([
+    { type: 'DICE_ROLLED', playerId: 'p1', die1: 2, die2: 3, animSeed: 99 },
+    { type: 'TOKEN_MOVED', playerId: 'p1', from: 25, to: 30, path: [26, 27, 28, 29, 30] },
+    { type: 'TOKEN_MOVED', playerId: 'p1', from: 30, to: 10, path: [10], instant: true },
+    { type: 'PLAYER_AUDITED', playerId: 'p1' },
+  ]);
+  assert.equal(jailCorner.immediateEvents.length, 3);
+  assert.equal(jailCorner.deferredMoveEvents.length, 1);
+  assert.equal(jailCorner.heldPositions.p1, 30);
+
+  const plainCashCard = splitEventsForDialogDelay([
+    { type: 'DICE_ROLLED', playerId: 'p1', die1: 1, die2: 1, animSeed: 7 },
+    { type: 'TOKEN_MOVED', playerId: 'p1', from: 0, to: 2, path: [1, 2] },
+    { type: 'CARD_DRAWN', deck: 'bank_statement', title: 'UPI Cashback' },
+    { type: 'CASH_CHANGE', playerId: 'p1', delta: 500 },
+  ]);
+  assert.equal(plainCashCard.deferredMoveEvents.length, 0);
+  assert.deepEqual(plainCashCard.heldPositions, {});
+});
+
+test('Go to Jail corner sets activeCard dialog before DISMISS_CARD advances turn', () => {
+  let state = createLocalHotseatState(['Alex', 'Sam']);
+  state.players[0].position = 25;
+  const res = gameReducer(state, {
+    type: 'ROLL_RESULT',
+    playerId: 'local-p1',
+    die1: 2,
+    die2: 3,
+  });
+  assert.ok(res.state.activeCard, 'Expected Go to Jail corner to populate activeCard');
+  assert.equal(res.state.activeCard?.card.id, 'sys-jail-corner');
+  assert.equal(res.state.turnOrder[res.state.activePlayerIndex], 'local-p1', 'Turn should wait for dialog dismissal');
+  assert.equal(res.state.players[0].inTaxAudit, true);
+  assert.equal(res.state.players[0].position, 10);
+
+  const dismissed = gameReducer(res.state, { type: 'DISMISS_CARD', playerId: 'local-p1' });
+  assert.equal(dismissed.state.activeCard, null);
+  assert.equal(dismissed.state.turnOrder[dismissed.state.activePlayerIndex], 'local-p2');
 });

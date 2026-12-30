@@ -80,6 +80,7 @@ export function LobbyModal({
   const [activeTab, setActiveTab] = useState<'local' | 'p2p'>(() =>
     inP2PRoom || invitedSlug ? 'p2p' : 'local'
   );
+  const [mobileSection, setMobileSection] = useState<'profile' | 'players' | 'rules'>('players');
   const [slugInput, setSlugInput] = useState(roomSlug);
   const [nameDraft, setNameDraft] = useState(profile.name);
   const [nameError, setNameError] = useState<string | null>(null);
@@ -225,10 +226,10 @@ export function LobbyModal({
     : undefined;
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4 pointer-events-none">
-      <div className="w-full max-w-[940px] max-h-[96vh] flex flex-col rounded-2xl bg-[#151920]/96 border border-[#2D333D] shadow-2xl overflow-hidden pointer-events-auto">
+    <div className="fixed inset-0 z-30 flex items-end md:items-center justify-center p-0 md:p-4 pointer-events-none">
+      <div className="w-full max-w-[940px] max-h-[94dvh] md:max-h-[96vh] flex flex-col rounded-t-2xl md:rounded-2xl bg-[#151920]/96 border-t border-x md:border border-[#2D333D] shadow-2xl overflow-hidden pointer-events-auto">
         {/* Title header + Mode Switcher */}
-        <div className="px-5 py-3 border-b border-[#2D333D] flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 md:px-5 py-3 border-b border-[#2D333D] flex flex-wrap items-center justify-between gap-2.5 md:gap-3">
           <div>
             <h1 className="font-display font-extrabold text-2xl tracking-tight text-[#F2F4F7]">
               VibePoly <span className="text-[#D4A14A]">3D</span>
@@ -291,11 +292,35 @@ export function LobbyModal({
           </div>
         )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 px-5 py-4 overflow-y-auto vp-scroll">
+        {/* Mobile 3-tab switcher (< 768px only) */}
+        <div className="md:hidden grid grid-cols-3 gap-1 px-4 py-2 bg-[#12161C] border-b border-[#2D333D]">
+          {(
+            [
+              ['players', 'Players'],
+              ['profile', 'Profile'],
+              ['rules', 'Rules'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setMobileSection(id)}
+              className={`min-h-[38px] rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                mobileSection === id
+                  ? 'bg-[#262C38] border-[#D4A14A] text-[#F2F4F7]'
+                  : 'bg-[#181C24] border-[#2D333D] text-[#9DA5B4]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 px-4 md:px-5 py-3.5 md:py-4 overflow-y-auto vp-scroll">
           {/* Left Column: Private P2P Room Roster OR Local Seat Setup + Profile Picker */}
-          <div className="space-y-3">
+          <div className={`${mobileSection === 'rules' ? 'hidden md:block' : 'block'} space-y-3`}>
             {inP2PRoom ? (
-              <div className="space-y-2.5 bg-[#1B2029] p-3.5 rounded-xl border border-[#2D333D]">
+              <div className={`${mobileSection === 'players' ? 'block' : 'hidden md:block'} space-y-2.5 bg-[#1B2029] p-3.5 rounded-xl border border-[#2D333D]`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-xs font-mono font-bold text-[#D4A14A] truncate">
@@ -463,7 +488,7 @@ export function LobbyModal({
                 )}
               </div>
             ) : activeTab === 'p2p' ? (
-              <div className="space-y-3 bg-[#1B2029] p-4 rounded-xl border border-[#2D333D]">
+              <div className={`${mobileSection === 'players' ? 'block' : 'hidden md:block'} space-y-3 bg-[#1B2029] p-4 rounded-xl border border-[#2D333D]`}>
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#D4A14A]">
                   Create or Join Private Room
                 </div>
@@ -495,7 +520,7 @@ export function LobbyModal({
             ) : null}
 
             {/* Your Profile & 3D Token Picker (always editable, shows locked/taken status inside P2P) */}
-            <div className="space-y-2.5 bg-[#1B2029] p-4 rounded-xl border border-[#2D333D]">
+            <div className={`${mobileSection === 'profile' ? 'block' : 'hidden md:block'} space-y-2.5 bg-[#1B2029] p-4 rounded-xl border border-[#2D333D]`}>
               <div className="flex items-center justify-between">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-[#9DA5B4]">
                   Your Profile &amp; 3D Piece
@@ -649,9 +674,9 @@ export function LobbyModal({
           </div>
 
           {/* Right Column: Local Seats (when Local tab) + House Rules Configurator */}
-          <div className="space-y-3">
+          <div className={`${mobileSection === 'profile' ? 'hidden md:block' : 'block'} space-y-3`}>
             {!inP2PRoom && activeTab === 'local' && (
-              <div className="space-y-2 bg-[#1B2029] p-3.5 rounded-xl border border-[#2D333D]">
+              <div className={`${mobileSection === 'players' ? 'block' : 'hidden md:block'} space-y-2 bg-[#1B2029] p-3.5 rounded-xl border border-[#2D333D]`}>
                 <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#9DA5B4]">
                   <span>Local Seats &amp; Bots</span>
                   <span className="font-mono text-[#F2F4F7]">{localCount} seats</span>
@@ -740,7 +765,7 @@ export function LobbyModal({
               </div>
             )}
 
-            <div className="space-y-2">
+            <div className={`${mobileSection === 'rules' ? 'block' : 'hidden md:block'} space-y-2`}>
               <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#9DA5B4]">
                 <span>House Rules</span>
                 {!isHost && inP2PRoom && (
@@ -774,7 +799,7 @@ export function LobbyModal({
               </div>
             </div>
 
-            <div className="space-y-2.5 bg-[#1B2029] p-3.5 rounded-xl border border-[#2D333D]">
+            <div className={`${mobileSection === 'rules' ? 'block' : 'hidden md:block'} space-y-2.5 bg-[#1B2029] p-3.5 rounded-xl border border-[#2D333D]`}>
               <div className="space-y-1">
                 <div className="flex justify-between text-xs">
                   <span className="text-[#9DA5B4]">Starting Cash</span>
@@ -958,8 +983,8 @@ export function LobbyModal({
         </div>
 
         {/* Footer primary CTA */}
-        <div className="px-6 py-4 border-t border-[#2D333D] flex flex-wrap items-center justify-between gap-3 bg-[#12161C]">
-          <span className="text-[11px] text-[#9DA5B4]">
+        <div className="px-4 md:px-6 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:py-4 border-t border-[#2D333D] flex flex-wrap items-center justify-between gap-2.5 md:gap-3 bg-[#12161C]">
+          <span className="hidden md:inline text-[11px] text-[#9DA5B4]">
             {inP2PRoom && !isHost
               ? `Waiting for ${hostPlayer?.name ?? 'host'} to start the match…`
               : 'Drag to orbit · Scroll to zoom · Click any 3D tile for deed details · Press H to hide HUD'}
@@ -969,7 +994,7 @@ export function LobbyModal({
               <button
                 type="button"
                 onClick={() => onCreateOrJoinP2P(slugInput || roomSlug)}
-                className="flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] transition-colors cursor-pointer"
+                className="w-full md:w-auto min-h-[44px] md:min-h-0 flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg text-sm font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] transition-colors cursor-pointer"
               >
                 <Users className="w-4 h-4" />
                 <span>{invitedSlug ? 'Join Private Room' : 'Enter Private Room'}</span>
@@ -979,7 +1004,7 @@ export function LobbyModal({
                 type="button"
                 data-start="true"
                 onClick={() => onStartLocal(localSeats.slice(0, localCount), rules)}
-                className="flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] transition-colors cursor-pointer"
+                className="w-full md:w-auto min-h-[44px] md:min-h-0 flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg text-sm font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] transition-colors cursor-pointer"
               >
                 <Play className="w-4 h-4 fill-current" />
                 <span>Start Match</span>
@@ -991,7 +1016,7 @@ export function LobbyModal({
               data-start="true"
               disabled={!isHost || roomState.players.length < 2}
               onClick={onStartP2P}
-              className="flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="w-full md:w-auto min-h-[44px] md:min-h-0 flex items-center justify-center gap-2 px-6 py-2.5 rounded-lg text-sm font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
               <span>

@@ -1,20 +1,28 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { TokenShape } from '../game/types';
-import { buildDieFaceTexture, buildPlayerPinTexture } from './atlas';
+import { buildDieBumpTexture, buildDieFaceTexture, buildHQWindowTexture, buildPlayerPinTexture } from './atlas';
 
-function makeStd(color: string | number, roughness: number, metalness: number, envMapIntensity = 0.45) {
+let sharedHQWindowTex: THREE.CanvasTexture | null = null;
+function getHQWindowTexture(): THREE.CanvasTexture {
+  if (!sharedHQWindowTex) sharedHQWindowTex = buildHQWindowTexture();
+  return sharedHQWindowTex;
+}
+
+function makeStd(color: string | number, roughness: number, metalness: number, envMapIntensity = 0.5) {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness, envMapIntensity });
 }
 
 function makeAccent(color: string) {
-  return new THREE.MeshStandardMaterial({
+  return new THREE.MeshPhysicalMaterial({
     color,
     emissive: color,
-    emissiveIntensity: 0.16,
-    roughness: 0.34,
-    metalness: 0.16,
-    envMapIntensity: 0.35,
+    emissiveIntensity: 0.02,
+    roughness: 0.28,
+    metalness: 0.14,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 0.72,
   });
 }
 
@@ -36,10 +44,17 @@ export function createPlayerToken(
 ): PlayerTokenHandle {
   const group = new THREE.Group();
   const primary = makeAccent(accentColor);
-  const dark = makeStd('#1E242E', 0.65, 0.2, 0.25);
-  const brass = makeStd('#F0C04A', 0.22, 0.88, 1.0);
-  const glass = makeStd('#7DD3FC', 0.12, 0.3, 0.7);
-  const ivory = makeStd('#FFFFFF', 0.42, 0.04, 0.15);
+  const dark = makeStd('#161B23', 0.52, 0.24, 0.35);
+  const brass = makeStd('#E6B44C', 0.22, 0.9, 1.15);
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: '#5DA9E9',
+    roughness: 0.1,
+    metalness: 0.32,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 0.95,
+  });
+  const ivory = makeStd('#EAE5DA', 0.38, 0.04, 0.22);
 
   const createdGeos: THREE.BufferGeometry[] = [];
   const createdMats: THREE.Material[] = [primary, dark, brass, glass, ivory];
@@ -54,21 +69,27 @@ export function createPlayerToken(
     return m;
   };
 
-  // High-contrast 3-layer pedestal so every token separates cleanly on white tiles & corners
-  const baseOuter = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.36, 0.075, 24)), primary);
-  baseOuter.position.y = 0.038;
+  // High-contrast pedestal with dark grounding skirt so every token pops sharply against light tiles
+  const baseSkirt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.355, 0.38, 0.028, 24)), dark);
+  baseSkirt.position.y = 0.014;
+  baseSkirt.castShadow = true;
+  baseSkirt.receiveShadow = true;
+  group.add(baseSkirt);
+
+  const baseOuter = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.355, 0.062, 24)), primary);
+  baseOuter.position.y = 0.056;
   baseOuter.castShadow = true;
   baseOuter.receiveShadow = true;
   group.add(baseOuter);
 
   const baseWhiteRing = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.285, 0.305, 0.03, 24)), ivory);
-  baseWhiteRing.position.y = 0.082;
+  baseWhiteRing.position.y = 0.089;
   baseWhiteRing.receiveShadow = true;
   group.add(baseWhiteRing);
 
   const rim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.335, 0.022, 8, 28)), brass);
   rim.rotation.x = Math.PI / 2;
-  rim.position.y = 0.075;
+  rim.position.y = 0.08;
   group.add(rim);
 
   const model = new THREE.Group();
@@ -294,24 +315,35 @@ export function createPlayerToken(
  */
 export function createUpgradeGroup(level: number, color: string): THREE.Group {
   const group = new THREE.Group();
-  const bodyMat = makeStd(level >= 5 ? '#1E242E' : '#F4F1EA', 0.48, level >= 5 ? 0.4 : 0.05);
-  const accentMat = makeStd(color, 0.36, 0.22);
-  const brassMat = makeStd('#D4A14A', 0.22, 0.9);
-  const glassMat = makeStd('#8EB8DC', 0.14, 0.55);
+  const bodyMat = makeStd(level >= 5 ? '#1B222E' : '#EAE4D8', 0.44, level >= 5 ? 0.38 : 0.04, 0.35);
+  const baseTrimMat = makeStd('#2B313C', 0.62, 0.18, 0.25);
+  const accentMat = makeAccent(color);
+  const brassMat = makeStd('#E0AF45', 0.22, 0.9, 1.15);
+  const glassMat =
+    level >= 5
+      ? new THREE.MeshStandardMaterial({
+          map: getHQWindowTexture(),
+          roughness: 0.16,
+          metalness: 0.42,
+          envMapIntensity: 0.85,
+        })
+      : makeStd('#5B9BD5', 0.16, 0.55, 0.8);
 
   if (level >= 5) {
-    // Global HQ Skyscraper
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.44), accentMat);
+    // Global HQ Skyscraper with grounded dark base & illuminated window curtain wall
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.14, 0.46), baseTrimMat);
     plinth.position.y = 0.07;
-    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.95, 0.36), bodyMat);
-    tower.position.y = 0.61;
-    const glassBand = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.62, 0.38), glassMat);
+    const accentTrim = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.06, 0.42), accentMat);
+    accentTrim.position.y = 0.16;
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.94, 0.36), bodyMat);
+    tower.position.y = 0.64;
+    const glassBand = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.68, 0.38), glassMat);
     glassBand.position.y = 0.66;
-    const crown = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.1, 0.4), brassMat);
-    crown.position.y = 1.12;
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.055, 0.28, 8), brassMat);
-    spire.position.y = 1.3;
-    group.add(plinth, tower, glassBand, crown, spire);
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.1, 0.42), brassMat);
+    crown.position.y = 1.14;
+    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.055, 0.3, 8), brassMat);
+    spire.position.y = 1.33;
+    group.add(plinth, accentTrim, tower, glassBand, crown, spire);
   } else {
     const count = Math.min(4, Math.max(0, level));
     const spacing = 0.36;
@@ -320,13 +352,15 @@ export function createUpgradeGroup(level: number, color: string): THREE.Group {
       const h = 0.22 + (level - 1) * 0.045;
       const b = new THREE.Group();
       b.position.x = startX + i * spacing;
+      const footing = new THREE.Mesh(new THREE.BoxGeometry(0.305, 0.045, 0.325), baseTrimMat);
+      footing.position.y = 0.0225;
       const base = new THREE.Mesh(new THREE.BoxGeometry(0.28, h, 0.3), bodyMat);
-      base.position.y = h / 2;
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.08, 0.33), accentMat);
-      roof.position.y = h + 0.04;
-      const windowBand = new THREE.Mesh(new THREE.BoxGeometry(0.29, h * 0.35, 0.14), glassMat);
-      windowBand.position.y = h * 0.55;
-      b.add(base, roof, windowBand);
+      base.position.y = h / 2 + 0.02;
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.34), accentMat);
+      roof.position.y = h + 0.06;
+      const windowBand = new THREE.Mesh(new THREE.BoxGeometry(0.292, h * 0.35, 0.15), glassMat);
+      windowBand.position.y = h * 0.56 + 0.02;
+      b.add(footing, base, roof, windowBand);
       group.add(b);
     }
   }
@@ -347,16 +381,22 @@ export function createUpgradeGroup(level: number, color: string): THREE.Group {
 export function createDiceMesh(): { mesh: THREE.Mesh; dispose: () => void } {
   const facePips = [2, 5, 1, 6, 3, 4];
   const textures = facePips.map((n) => buildDieFaceTexture(n));
+  const bumpTextures = facePips.map((n) => buildDieBumpTexture(n));
   const materials = textures.map(
-    (tex) =>
-      new THREE.MeshStandardMaterial({
+    (tex, i) =>
+      new THREE.MeshPhysicalMaterial({
         map: tex,
+        bumpMap: bumpTextures[i],
+        bumpScale: 0.048,
         color: 0xffffff,
-        roughness: 0.22,
-        metalness: 0.05,
+        roughness: 0.2,
+        metalness: 0.04,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.14,
+        envMapIntensity: 0.65,
       })
   );
-  const geo = new RoundedBoxGeometry(1.05, 1.05, 1.05, 3, 0.14);
+  const geo = new RoundedBoxGeometry(1.05, 1.05, 1.05, 3, 0.15);
   const mesh = new THREE.Mesh(geo, materials);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -367,6 +407,7 @@ export function createDiceMesh(): { mesh: THREE.Mesh; dispose: () => void } {
       geo.dispose();
       materials.forEach((m) => m.dispose());
       textures.forEach((t) => t.dispose());
+      bumpTextures.forEach((t) => t.dispose());
     },
   };
 }

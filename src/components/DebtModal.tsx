@@ -55,12 +55,12 @@ export function DebtModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0C0F14]/75 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-[#0C0F14]/75 backdrop-blur-[2px] p-0 md:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Debt settlement"
     >
-      <div className="w-full max-w-[490px] max-h-[90vh] flex flex-col rounded-2xl bg-[#151920] border-2 border-[#F59E0B]/70 shadow-2xl overflow-hidden text-[#F2F4F7]">
+      <div className="w-full max-w-[490px] max-h-[90dvh] md:max-h-[90vh] flex flex-col rounded-t-2xl md:rounded-2xl pb-[env(safe-area-inset-bottom)] md:pb-0 bg-[#151920] border-t-2 border-x-2 md:border-2 border-[#F59E0B]/70 shadow-2xl overflow-hidden text-[#F2F4F7]">
         {/* Header */}
         <div className="px-5 py-3.5 bg-gradient-to-r from-[#451A03] via-[#78350F] to-[#451A03] border-b border-[#F59E0B]/40 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">

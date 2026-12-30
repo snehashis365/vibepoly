@@ -133,7 +133,12 @@ function setTurnTimer(state: GameState, now?: number): void {
   }
 }
 
-function sendToTaxAudit(state: GameState, player: PlayerState, events: GameEvent[]): void {
+function sendToTaxAudit(
+  state: GameState,
+  player: PlayerState,
+  events: GameEvent[],
+  reason?: 'corner' | 'doubles'
+): void {
   const from = player.position;
   player.position = 10;
   player.inTaxAudit = true;
@@ -142,6 +147,23 @@ function sendToTaxAudit(state: GameState, player: PlayerState, events: GameEvent
   state.canRollAgain = false;
   state.pendingBuySpaceIndex = null;
   state.pendingCasinoPlayerId = null;
+  if (!state.activeCard && reason) {
+    const isDoubles = reason === 'doubles';
+    state.activeCard = {
+      card: {
+        id: isDoubles ? 'sys-jail-doubles' : 'sys-jail-corner',
+        deck: 'market_news',
+        title: isDoubles ? '3 Doubles — Go to Jail!' : 'Go to Jail!',
+        description: isDoubles
+          ? 'You rolled three doubles in a row! Go directly to Jail without collecting Payday.'
+          : 'Go directly to Jail. Do not pass Payday or collect salary.',
+        effect: { type: 'go_to_audit' },
+      },
+      playerId: player.id,
+      playerName: player.name,
+      deltas: {},
+    };
+  }
   events.push({ type: 'TOKEN_MOVED', playerId: player.id, from, to: 10, path: [10], instant: true });
   events.push({ type: 'PLAYER_AUDITED', playerId: player.id });
   pushLog(state, `${player.name} was sent to Jail!`, 'warn', player.accentColor);
@@ -275,7 +297,7 @@ function resolveLanding(
   }
 
   if (space.kind === 'go_to_audit') {
-    sendToTaxAudit(state, player, events);
+    sendToTaxAudit(state, player, events, 'corner');
     state.phase = 'action';
     return;
   }
@@ -899,7 +921,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
           state.doublesStreak += 1;
           if (state.doublesStreak >= 3) {
             pushLog(state, `${active.name} rolled 3 doubles in a row!`, 'warn', active.accentColor);
-            sendToTaxAudit(state, active, events);
+            sendToTaxAudit(state, active, events, 'doubles');
             state.phase = 'action';
             finishLandingStep(state, events, action.now);
             bumpVersion(state);
