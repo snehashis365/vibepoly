@@ -67,6 +67,8 @@ export interface SpaceState extends SpaceDef {
   ownerId: string | null;
   level: number; // 0..5
   mortgaged: boolean;
+  /** Remaining turns for the owning player to unmortgage before reverting to the bank. */
+  mortgageTurnsLeft?: number | null;
 }
 
 export interface CardDef {
@@ -98,7 +100,24 @@ export interface HouseRules {
   taxAuditRent: boolean;
   allowMultipleBuildsPerTurn: boolean;
   auctionStartPercent: number;
+  /** Auction countdown duration in seconds (10–30, default 15). */
+  auctionDurationSec: number;
+  /** Max allowed |offerValue - requestValue| gap in trades (default 5000). */
+  maxTradeValueGap: number;
+  /** Number of owner turns before a mortgaged property reverts to the bank (default 8). */
+  mortgageExpiryTurns: number;
   turnTimerSec: 0 | 30 | 60 | 90;
+}
+
+export type DisconnectPolicy = 'skip' | 'bot_proxy';
+
+export interface DisconnectVoteState {
+  targetPlayerId: string;
+  proposedPolicy: DisconnectPolicy;
+  startedByPlayerId: string;
+  votes: Record<string, DisconnectPolicy>;
+  eligibleVoterIds: string[];
+  createdAt: number;
 }
 
 export interface PlayerState {
@@ -152,7 +171,7 @@ export interface TradeOffer {
   requestSpaces: number[];
   requestWaivers: number;
   createdAt: number;
-  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
+  status: 'queued' | 'pending' | 'accepted' | 'declined' | 'cancelled';
 }
 
 export interface LogEntry {
@@ -167,6 +186,10 @@ export interface ActiveCardDisplay {
   card: CardDef;
   playerId: string;
   playerName: string;
+  /** Net cash delta applied per player ID (for viewer-specific phrasing). */
+  deltas?: Record<string, number>;
+  /** Total rupee amount charged/awarded when variable (e.g. per-upgrade repairs or collect_each). */
+  resolvedAmount?: number;
 }
 
 export interface PendingRollState {
@@ -221,6 +244,10 @@ export interface GameState {
   } | null;
   buildsThisTurn: number;
   actionSeq: number;
+  /** Policy applied to each offline player until they reconnect ('skip' default vs 'bot_proxy'). */
+  disconnectPolicies?: Record<string, DisconnectPolicy>;
+  /** Active majority vote for handling a disconnected player. */
+  activeDisconnectVote?: DisconnectVoteState | null;
 }
 
 export type GameEvent =
@@ -241,7 +268,8 @@ export type GameEvent =
   | { type: 'TURN_CHANGED'; playerId: string }
   | { type: 'VICTORY'; winnerId: string }
   | { type: 'CASH_CHANGE'; playerId: string; delta: number }
-  | { type: 'CASINO_RESOLVED'; playerId: string; rolledDie: number; won: boolean; netDelta: number };
+  | { type: 'CASINO_RESOLVED'; playerId: string; rolledDie: number; won: boolean; netDelta: number }
+  | { type: 'MORTGAGE_FORECLOSED'; spaceIndex: number; previousOwnerId: string };
 
 export type GameAction =
   | {
@@ -295,6 +323,8 @@ export type GameAction =
       offer: Omit<TradeOffer, 'id' | 'createdAt' | 'status'>;
       id?: string;
       now?: number;
+      /** When true (or when not sender's turn), store as queued draft that auto-sends on sender's turn. */
+      queue?: boolean;
     }
   | {
       type: 'RESPOND_TRADE';
@@ -308,6 +338,29 @@ export type GameAction =
   | { type: 'END_TURN'; playerId: string; now?: number }
   | { type: 'TURN_TIMEOUT'; now?: number }
   | { type: 'SET_PEER_STATUS'; playerId: string; status: ConnectionStatus; peerId?: string | null }
+  | {
+      type: 'RECONNECT_PLAYER';
+      playerId: string;
+      peerId: string | null;
+      now?: number;
+    }
+  | {
+      type: 'PROPOSE_DISCONNECT_POLICY';
+      hostPlayerId: string;
+      targetPlayerId: string;
+      proposedPolicy: DisconnectPolicy;
+      now?: number;
+    }
+  | {
+      type: 'CAST_DISCONNECT_VOTE';
+      voterPlayerId: string;
+      vote: DisconnectPolicy;
+      now?: number;
+    }
+  | {
+      type: 'CANCEL_DISCONNECT_VOTE';
+      hostPlayerId: string;
+    }
   | {
       type: 'PLAY_CASINO';
       playerId: string;

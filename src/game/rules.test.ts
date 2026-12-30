@@ -6,6 +6,7 @@ import {
   MARKET_NEWS_CARDS,
   PLAYER_ACCENT_COLORS,
   RULES_PRESETS,
+  TOKEN_OPTIONS,
 } from './boardData';
 import { gameReducer } from './reducer';
 import { deriveDiceFromSecrets, sha256Hex } from './rng';
@@ -14,6 +15,7 @@ import {
   decideBotTradeResponse,
   decideBotTurnAction,
 } from './bot';
+import { formatCompactINR } from './currency';
 import {
   calculateCasinoPayout,
   calculateRent,
@@ -22,12 +24,18 @@ import {
   canSellOnSpace,
   createInitialGameState,
   createLocalHotseatState,
+  formatActiveCardForViewer,
   getAuctionStartBid,
   getCasinoMultiplier,
+  getCategoryRivals,
+  getConnectedHumanVoterIds,
   getDebtResolutionSuggestions,
   getUnmortgageCost,
+  isBotProxiedPlayer,
+  isSkippedOfflinePlayer,
   mergeLobbyStates,
   summarizeTradeValue,
+  validateTradeOffer,
 } from './rules';
 
 test('board has 40 unique indexed spaces with all requested Indian & global brands', () => {
@@ -96,7 +104,7 @@ test('movement passes Payday and awards 2x salary on exact landing when enabled'
   let state = createLocalHotseatState(['Alex', 'Sam'], {
     ...RULES_PRESETS.classic,
     doublePaydayExact: true,
-    paydaySalary: 20000,
+    paydaySalary: 2000,
   });
   state.players[0].position = 35; // 5 spaces before Payday (0)
   const startCash = state.players[0].cash;
@@ -104,21 +112,20 @@ test('movement passes Payday and awards 2x salary on exact landing when enabled'
   const res = gameReducer(state, { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 2, die2: 3 });
   assert.equal(res.error, undefined);
   assert.equal(res.state.players[0].position, 0);
-  assert.equal(res.state.players[0].cash, startCash + 40000);
+  assert.equal(res.state.players[0].cash, startCash + 4000);
 });
 
 test('three consecutive doubles send active player directly to Jail', () => {
   let state = createLocalHotseatState(['Alex', 'Sam']);
   state = gameReducer(state, { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 2, die2: 2 }).state;
-  state = gameReducer(state, { type: 'END_TURN', playerId: 'local-p1' }).state;
-  // space 4 is Taxman Raid (no auction)
+  // space 4 is Taxman Raid (auto-passes back to rolling on doubles)
   assert.equal(state.phase, 'rolling');
 
   state = gameReducer(state, { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 1, die2: 1 }).state;
   if (state.phase === 'action' && state.pendingBuySpaceIndex !== null) {
     state = gameReducer(state, { type: 'BUY_PROPERTY', playerId: 'local-p1' }).state;
   }
-  state = gameReducer(state, { type: 'END_TURN', playerId: 'local-p1' }).state;
+  assert.equal(state.phase, 'rolling');
   state = gameReducer(state, { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 3, die2: 3 }).state;
 
   assert.equal(state.players[0].inTaxAudit, true);
@@ -144,22 +151,22 @@ test('even-build rule blocks uneven upgrades and mortgaging sets with buildings'
 
   // Rent doubles on unbuilt monopoly, jumps sharply with upgrades
   const rentBlinkitLv1 = calculateRent(state, state.spaces[1], 7);
-  assert.equal(rentBlinkitLv1, 1000);
+  assert.equal(rentBlinkitLv1, 100);
   const rentZomatoUnbuiltMonopoly = calculateRent(state, state.spaces[3], 7);
-  assert.equal(rentZomatoUnbuiltMonopoly, 800);
+  assert.equal(rentZomatoUnbuiltMonopoly, 80);
 });
 
 test('unmortgaging charges 10% interest rounded up', () => {
   let state = createLocalHotseatState(['Alex', 'Sam']);
-  state.spaces[39].ownerId = 'local-p1'; // Apple mortgageValue = 20000
+  state.spaces[39].ownerId = 'local-p1'; // Apple mortgageValue = 2000
   state = gameReducer(state, { type: 'MORTGAGE_PROPERTY', playerId: 'local-p1', spaceIndex: 39 }).state;
   assert.equal(state.spaces[39].mortgaged, true);
-  assert.equal(getUnmortgageCost(state.spaces[39]), 22000);
+  assert.equal(getUnmortgageCost(state.spaces[39]), 2200);
 
   const cashBefore = state.players[0].cash;
   state = gameReducer(state, { type: 'UNMORTGAGE_PROPERTY', playerId: 'local-p1', spaceIndex: 39 }).state;
   assert.equal(state.spaces[39].mortgaged, false);
-  assert.equal(state.players[0].cash, cashBefore - 22000);
+  assert.equal(state.players[0].cash, cashBefore - 2200);
 });
 
 test('payment platforms and courier services scale rent correctly', () => {
@@ -167,17 +174,17 @@ test('payment platforms and courier services scale rent correctly', () => {
   state.spaces[5].ownerId = 'local-p1'; // Visa
   state.spaces[15].ownerId = 'local-p1'; // Mastercard
   state.spaces[25].ownerId = 'local-p1'; // UPI
-  assert.equal(calculateRent(state, state.spaces[5], 7), 10000);
+  assert.equal(calculateRent(state, state.spaces[5], 7), 1000);
 
   state.spaces[12].ownerId = 'local-p1'; // FedEx
-  assert.equal(calculateRent(state, state.spaces[12], 8), 3200);
+  assert.equal(calculateRent(state, state.spaces[12], 8), 320);
   state.spaces[28].ownerId = 'local-p1'; // DHL
-  assert.equal(calculateRent(state, state.spaces[12], 8), 8000);
+  assert.equal(calculateRent(state, state.spaces[12], 8), 800);
 });
 
 test('declining property launches 15s simultaneous auction and resolves highest bidder', () => {
   let state = createLocalHotseatState(['Alex', 'Sam']);
-  state.players[0].position = 1; // Blinkit ₹6,000
+  state.players[0].position = 1; // Blinkit ₹600
   state.phase = 'action';
   state.pendingBuySpaceIndex = 1;
   state.hasRolledThisTurn = true;
@@ -186,23 +193,25 @@ test('declining property launches 15s simultaneous auction and resolves highest 
   assert.equal(state.phase, 'auction');
   assert.equal(state.activeAuction?.spaceIndex, 1);
 
-  state = gameReducer(state, { type: 'PLACE_BID', playerId: 'local-p2', amount: 4500, now: 2000 }).state;
+  state = gameReducer(state, { type: 'PLACE_BID', playerId: 'local-p2', amount: 450, now: 2000 }).state;
   state = gameReducer(state, { type: 'PASS_AUCTION', playerId: 'local-p1', now: 3000 }).state;
-  assert.equal(state.phase, 'action');
+  // Auto-ends turn directly to Sam's rolling phase
+  assert.equal(state.phase, 'rolling');
+  assert.equal(state.activePlayerIndex, 1);
   assert.equal(state.spaces[1].ownerId, 'local-p2');
-  assert.equal(state.players[1].cash, RULES_PRESETS.classic.startingCash - 4500);
+  assert.equal(state.players[1].cash, RULES_PRESETS.classic.startingCash - 450);
 });
 
 test('debt resolution suggests mortgages and blocks settling until solvent', () => {
   let state = createLocalHotseatState(['Alex', 'Sam']);
-  state.players[0].cash = 2000;
-  state.spaces[1].ownerId = 'local-p1'; // Blinkit mortgage 3000
-  state.spaces[39].ownerId = 'local-p2'; // Apple base rent 5000
+  state.players[0].cash = 200;
+  state.spaces[1].ownerId = 'local-p1'; // Blinkit mortgage 300
+  state.spaces[39].ownerId = 'local-p2'; // Apple base rent 500
 
   state.players[0].position = 35;
   state = gameReducer(state, { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 2, die2: 2 }).state;
   assert.equal(state.phase, 'debt');
-  assert.equal(state.debt?.amount, 5000);
+  assert.equal(state.debt?.amount, 500);
 
   const help = getDebtResolutionSuggestions(state, 'local-p1');
   assert.ok(help.mortgageable.includes(1));
@@ -211,12 +220,13 @@ test('debt resolution suggests mortgages and blocks settling until solvent', () 
   const failSettle = gameReducer(state, { type: 'SETTLE_DEBT', playerId: 'local-p1' });
   assert.ok(failSettle.error);
 
-  // Mortgage Blinkit -> cash becomes 5000 -> settle succeeds
+  // Mortgage Blinkit -> cash becomes 500 -> settle succeeds (doubles auto-return to rolling)
   state = gameReducer(state, { type: 'MORTGAGE_PROPERTY', playerId: 'local-p1', spaceIndex: 1 }).state;
   state = gameReducer(state, { type: 'SETTLE_DEBT', playerId: 'local-p1' }).state;
-  assert.equal(state.phase, 'action');
+  assert.equal(state.phase, 'rolling');
+  assert.equal(state.activePlayerIndex, 0);
   assert.equal(state.players[0].cash, 0);
-  assert.equal(state.players[1].cash, RULES_PRESETS.classic.startingCash + 5000);
+  assert.equal(state.players[1].cash, RULES_PRESETS.classic.startingCash + 500);
 });
 
 test('two-sided trade swaps cash, brands, and Jail Pass cards atomically', () => {
@@ -231,7 +241,7 @@ test('two-sided trade swaps cash, brands, and Jail Pass cards atomically', () =>
     offer: {
       fromPlayerId: 'local-p1',
       toPlayerId: 'local-p2',
-      offerCash: 30000,
+      offerCash: 3000,
       offerSpaces: [1],
       offerWaivers: 1,
       requestCash: 0,
@@ -251,8 +261,8 @@ test('two-sided trade swaps cash, brands, and Jail Pass cards atomically', () =>
   assert.equal(state.spaces[39].ownerId, 'local-p1');
   assert.equal(state.players[0].waiverCards, 0);
   assert.equal(state.players[1].waiverCards, 1);
-  assert.equal(state.players[0].cash, RULES_PRESETS.classic.startingCash - 30000);
-  assert.equal(state.players[1].cash, RULES_PRESETS.classic.startingCash + 30000);
+  assert.equal(state.players[0].cash, RULES_PRESETS.classic.startingCash - 3000);
+  assert.equal(state.players[1].cash, RULES_PRESETS.classic.startingCash + 3000);
 });
 
 test('Casino pays pooled taxes when enabled, opens Casino mini-game, and bankruptcy crowns winner', () => {
@@ -263,7 +273,7 @@ test('Casino pays pooled taxes when enabled, opens Casino mini-game, and bankrup
   // Alex lands on Taxman Raid (4)
   state.players[0].position = 2;
   state = gameReducer(state, { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 1, die2: 1 }).state;
-  assert.equal(state.cashbackPot, 20000);
+  assert.equal(state.cashbackPot, 2000);
 
   // Sam lands on Casino (20)
   state.activePlayerIndex = 1;
@@ -272,7 +282,7 @@ test('Casino pays pooled taxes when enabled, opens Casino mini-game, and bankrup
   const samStart = state.players[1].cash;
   state = gameReducer(state, { type: 'ROLL_RESULT', playerId: 'local-p2', die1: 1, die2: 2 }).state;
   assert.equal(state.cashbackPot, 0);
-  assert.equal(state.players[1].cash, samStart + 20000);
+  assert.equal(state.players[1].cash, samStart + 2000);
   assert.equal(state.pendingCasinoPlayerId, 'local-p2');
 
   // Skip Casino cleanly
@@ -314,38 +324,38 @@ test('allowMultipleBuildsPerTurn false blocks second upgrade until next turn', (
 });
 
 test('auctionStartPercent sets starting bid floor and rejects lower bids', () => {
-  assert.equal(getAuctionStartBid(40000, 10), 4000);
-  assert.equal(getAuctionStartBid(40000, 50), 20000);
-  assert.equal(getAuctionStartBid(40000, 100), 40000);
+  assert.equal(getAuctionStartBid(4000, 10), 400);
+  assert.equal(getAuctionStartBid(4000, 50), 2000);
+  assert.equal(getAuctionStartBid(4000, 100), 4000);
 
   let state = createLocalHotseatState(['Alex', 'Sam'], {
     ...RULES_PRESETS.classic,
     auctionStartPercent: 50,
   });
-  state.players[0].position = 39; // Apple ₹40,000
+  state.players[0].position = 39; // Apple ₹4,000
   state.phase = 'action';
   state.pendingBuySpaceIndex = 39;
   state.hasRolledThisTurn = true;
 
   state = gameReducer(state, { type: 'DECLINE_PROPERTY', playerId: 'local-p1', now: 1000 }).state;
   assert.equal(state.phase, 'auction');
-  assert.equal(state.activeAuction?.startingBid, 20000);
+  assert.equal(state.activeAuction?.startingBid, 2000);
 
-  const tooLow = gameReducer(state, { type: 'PLACE_BID', playerId: 'local-p2', amount: 15000, now: 2000 });
+  const tooLow = gameReducer(state, { type: 'PLACE_BID', playerId: 'local-p2', amount: 1500, now: 2000 });
   assert.ok(tooLow.error);
 
-  const okBid = gameReducer(state, { type: 'PLACE_BID', playerId: 'local-p2', amount: 20000, now: 2000 });
+  const okBid = gameReducer(state, { type: 'PLACE_BID', playerId: 'local-p2', amount: 2000, now: 2000 });
   assert.equal(okBid.error, undefined);
-  assert.equal(okBid.state.activeAuction?.highestBid, 20000);
+  assert.equal(okBid.state.activeAuction?.highestBid, 2000);
 });
 
 test('summarizeTradeValue computes totals, fairness label, and monopoly completion', () => {
   const state = createLocalHotseatState(['Alex', 'Sam']);
-  state.spaces[1].ownerId = 'local-p1'; // Blinkit ₹6,000
-  state.spaces[3].ownerId = 'local-p2'; // Zomato ₹6,000
-  state.spaces[6].ownerId = 'local-p2'; // Zara ₹10,000
-  state.spaces[8].ownerId = 'local-p2'; // Adidas ₹10,000
-  state.spaces[9].ownerId = 'local-p1'; // Nykaa ₹12,000
+  state.spaces[1].ownerId = 'local-p1'; // Blinkit ₹600
+  state.spaces[3].ownerId = 'local-p2'; // Zomato ₹600
+  state.spaces[6].ownerId = 'local-p2'; // Zara ₹1,000
+  state.spaces[8].ownerId = 'local-p2'; // Adidas ₹1,000
+  state.spaces[9].ownerId = 'local-p1'; // Nykaa ₹1,200
   state.players[0].waiverCards = 1;
 
   const summary = summarizeTradeValue(
@@ -353,19 +363,19 @@ test('summarizeTradeValue computes totals, fairness label, and monopoly completi
     {
       fromPlayerId: 'local-p1',
       toPlayerId: 'local-p2',
-      offerCash: 10000,
-      offerSpaces: [9], // Nykaa ₹12,000
-      offerWaivers: 1, // ₹5,000
+      offerCash: 1000,
+      offerSpaces: [9], // Nykaa ₹1,200
+      offerWaivers: 1, // ₹500
       requestCash: 0,
-      requestSpaces: [3], // Zomato ₹6,000
+      requestSpaces: [3], // Zomato ₹600
       requestWaivers: 0,
     },
     'sender'
   );
 
-  assert.equal(summary.offerTotal, 27000);
-  assert.equal(summary.requestTotal, 6000);
-  assert.equal(summary.netForSender, -21000);
+  assert.equal(summary.offerTotal, 2700);
+  assert.equal(summary.requestTotal, 600);
+  assert.equal(summary.netForSender, -2100);
   assert.equal(summary.fairnessLabel, 'Favors Them');
   assert.deepEqual(summary.completesForSender, ['Everyday Essentials']);
   assert.deepEqual(summary.completesForRecipient, ['Fashion & Beauty']);
@@ -381,7 +391,7 @@ test('bot AI handles turn actions, auctions, and trade evaluation by difficulty'
   state.phase = 'action';
   state.pendingBuySpaceIndex = 3; // Zomato
   state.spaces[1].ownerId = 'local-p2'; // Blinkit
-  state.players[1].cash = 10000;
+  state.players[1].cash = 1000;
 
   const buyDecision = decideBotTurnAction(state, 5000);
   assert.ok(buyDecision && buyDecision !== 'ROLL' && buyDecision.type === 'BUY_PROPERTY');
@@ -395,11 +405,11 @@ test('bot AI handles turn actions, auctions, and trade evaluation by difficulty'
     { ...RULES_PRESETS.classic, auctionStartPercent: 50 }
   );
   state.phase = 'action';
-  state.pendingBuySpaceIndex = 1; // Blinkit ₹6,000 -> start ₹3,000
+  state.pendingBuySpaceIndex = 1; // Blinkit ₹600 -> start ₹300
   state.hasRolledThisTurn = true;
   state = gameReducer(state, { type: 'DECLINE_PROPERTY', playerId: 'local-p1', now: 1000 }).state;
   const botBid = decideBotAuctionAction(state, 2000);
-  assert.ok(botBid && botBid.type === 'PLACE_BID' && botBid.amount >= 3000);
+  assert.ok(botBid && botBid.type === 'PLACE_BID' && botBid.amount >= 300);
 
   // Hard bot rejects a lopsided trade that hands opponent a monopoly
   state.spaces[1].ownerId = 'local-p2'; // Blinkit
@@ -410,7 +420,7 @@ test('bot AI handles turn actions, auctions, and trade evaluation by difficulty'
       id: 't-bot',
       fromPlayerId: 'local-p1',
       toPlayerId: 'local-p2',
-      offerCash: 1000,
+      offerCash: 100,
       offerSpaces: [],
       offerWaivers: 0,
       requestCash: 0,
@@ -604,9 +614,9 @@ test('Casino payouts scale with 1–3 chosen numbers, pool misses into jackpot, 
   assert.equal(getCasinoMultiplier(1), 5);
   assert.equal(getCasinoMultiplier(2), 2.5);
   assert.equal(getCasinoMultiplier(3), 1.5);
-  assert.equal(calculateCasinoPayout(2000, 1), 10000);
-  assert.equal(calculateCasinoPayout(2000, 2), 5000);
-  assert.equal(calculateCasinoPayout(2000, 3), 3000);
+  assert.equal(calculateCasinoPayout(200, 1), 1000);
+  assert.equal(calculateCasinoPayout(200, 2), 500);
+  assert.equal(calculateCasinoPayout(200, 3), 300);
 
   // 1-number win -> +4x profit
   let state = createLocalHotseatState(['Alex', 'Sam']);
@@ -616,11 +626,11 @@ test('Casino payouts scale with 1–3 chosen numbers, pool misses into jackpot, 
     type: 'PLAY_CASINO',
     playerId: 'local-p1',
     chosenNumbers: [6],
-    bet: 2000,
+    bet: 200,
     rolledDie: 6,
   });
   assert.equal(win1.error, undefined);
-  assert.equal(win1.state.players[0].cash, startCash + 8000);
+  assert.equal(win1.state.players[0].cash, startCash + 800);
   assert.equal(win1.state.pendingCasinoPlayerId, null);
 
   // 2-number win -> +1.5x profit
@@ -630,10 +640,10 @@ test('Casino payouts scale with 1–3 chosen numbers, pool misses into jackpot, 
     type: 'PLAY_CASINO',
     playerId: 'local-p1',
     chosenNumbers: [2, 5],
-    bet: 4000,
+    bet: 400,
     rolledDie: 5,
   });
-  assert.equal(win2.state.players[0].cash, startCash + 6000);
+  assert.equal(win2.state.players[0].cash, startCash + 600);
 
   // 3-number win -> +0.5x profit
   state = createLocalHotseatState(['Alex', 'Sam']);
@@ -642,10 +652,10 @@ test('Casino payouts scale with 1–3 chosen numbers, pool misses into jackpot, 
     type: 'PLAY_CASINO',
     playerId: 'local-p1',
     chosenNumbers: [1, 3, 5],
-    bet: 4000,
+    bet: 400,
     rolledDie: 3,
   });
-  assert.equal(win3.state.players[0].cash, startCash + 2000);
+  assert.equal(win3.state.players[0].cash, startCash + 200);
 
   // Miss deducts bet and pools into jackpot when enabled
   state = createLocalHotseatState(['Alex', 'Sam'], {
@@ -657,11 +667,11 @@ test('Casino payouts scale with 1–3 chosen numbers, pool misses into jackpot, 
     type: 'PLAY_CASINO',
     playerId: 'local-p1',
     chosenNumbers: [1, 2],
-    bet: 3000,
+    bet: 300,
     rolledDie: 6,
   });
-  assert.equal(miss.state.players[0].cash, startCash - 3000);
-  assert.equal(miss.state.cashbackPot, 3000);
+  assert.equal(miss.state.players[0].cash, startCash - 300);
+  assert.equal(miss.state.cashbackPot, 300);
 
   // Rejects >3 picks and bets over cash
   state = createLocalHotseatState(['Alex', 'Sam']);
@@ -670,7 +680,7 @@ test('Casino payouts scale with 1–3 chosen numbers, pool misses into jackpot, 
     type: 'PLAY_CASINO',
     playerId: 'local-p1',
     chosenNumbers: [1, 2, 3, 4],
-    bet: 1000,
+    bet: 100,
     rolledDie: 2,
   });
   assert.ok(badCount.error);
@@ -678,8 +688,260 @@ test('Casino payouts scale with 1–3 chosen numbers, pool misses into jackpot, 
     type: 'PLAY_CASINO',
     playerId: 'local-p1',
     chosenNumbers: [1],
-    bet: startCash + 1000,
+    bet: startCash + 100,
     rolledDie: 1,
   });
   assert.ok(badBet.error);
+});
+
+test('formatCompactINR prints exact values below 6 digits and abbreviates at 100000+', () => {
+  assert.equal(formatCompactINR(600), '₹600');
+  assert.equal(formatCompactINR(2200), '₹2,200');
+  assert.equal(formatCompactINR(15000), '₹15,000');
+  assert.equal(formatCompactINR(99500), '₹99,500');
+  assert.equal(formatCompactINR(100000), '₹100K');
+  assert.equal(formatCompactINR(125500), '₹125.5K');
+});
+
+test('auto-end turn passes immediately after non-double landing action resolves', () => {
+  let state = createLocalHotseatState(['Alex', 'Sam']);
+  // Roll 1+3 -> lands on Taxman Raid (4), non-doubles -> immediately passes to Sam in rolling
+  state = gameReducer(state, { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 1, die2: 3 }).state;
+  assert.equal(state.phase, 'rolling');
+  assert.equal(state.activePlayerIndex, 1);
+  assert.equal(state.turnNumber, 2);
+});
+
+test('mortgaged properties foreclose after 8 owner turns and return to bank', () => {
+  let state = createLocalHotseatState(['Alex', 'Sam']);
+  state.players[0].cash = 50000;
+  state.spaces[1].ownerId = 'local-p1';
+  state = gameReducer(state, { type: 'MORTGAGE_PROPERTY', playerId: 'local-p1', spaceIndex: 1 }).state;
+  assert.equal(state.spaces[1].mortgageTurnsLeft, 8);
+
+  let foreclosedSeen = false;
+  for (let i = 0; i < 8; i++) {
+    // Force Alex's turn on Taxman Raid path (pos 0 -> 4)
+    state.activePlayerIndex = 0;
+    state.phase = 'rolling';
+    state.players[0].position = 0;
+    const res = gameReducer(state, { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 1, die2: 3 });
+    state = res.state;
+    if (res.events.some((e) => e.type === 'MORTGAGE_FORECLOSED' && e.spaceIndex === 1)) {
+      foreclosedSeen = true;
+    }
+  }
+  assert.equal(foreclosedSeen, true);
+  assert.equal(state.spaces[1].ownerId, null);
+  assert.equal(state.spaces[1].mortgaged, false);
+  assert.equal(state.spaces[1].mortgageTurnsLeft, null);
+});
+
+test('bankruptcy to another player returns ALL properties to bank for instant re-purchase', () => {
+  let state = createLocalHotseatState(['Alex', 'Sam', 'Maya']);
+  state.players[0].cash = 100;
+  state.spaces[1].ownerId = 'local-p1';
+  state.spaces[3].ownerId = 'local-p1';
+  state.spaces[3].level = 2;
+  state.spaces[1].mortgaged = true;
+  state.spaces[1].mortgageTurnsLeft = 4;
+  state.debt = {
+    debtorId: 'local-p1',
+    creditorId: 'local-p2',
+    amount: 5000,
+    reason: 'Rent on Apple',
+  };
+  state.phase = 'debt';
+  const samBefore = state.players[1].cash;
+
+  state = gameReducer(state, { type: 'DECLARE_BANKRUPTCY', playerId: 'local-p1' }).state;
+  assert.equal(state.players[0].bankrupt, true);
+  assert.equal(state.players[1].cash, samBefore + 100);
+  // Both properties return to bank completely reset
+  assert.equal(state.spaces[1].ownerId, null);
+  assert.equal(state.spaces[1].mortgaged, false);
+  assert.equal(state.spaces[1].mortgageTurnsLeft, null);
+  assert.equal(state.spaces[3].ownerId, null);
+  assert.equal(state.spaces[3].level, 0);
+});
+
+test('custom auctionDurationSec up to 30s applies and clamps values > 30', () => {
+  let state = createInitialGameState('auc-room', 'p2p', RULES_PRESETS.classic);
+  state = gameReducer(state, {
+    type: 'JOIN_LOBBY',
+    player: {
+      id: 'p1',
+      peerId: 'peer1',
+      name: 'Alex',
+      accentColor: PLAYER_ACCENT_COLORS[0],
+      tokenShape: 'sports_car',
+      avatarDataUrl: null,
+      isHost: true,
+    },
+  }).state;
+  state = gameReducer(state, {
+    type: 'UPDATE_HOUSE_RULES',
+    playerId: 'p1',
+    rules: { auctionDurationSec: 45 },
+  }).state;
+  assert.equal(state.houseRules.auctionDurationSec, 30);
+
+  let live = createLocalHotseatState(['Alex', 'Sam'], {
+    ...RULES_PRESETS.classic,
+    auctionDurationSec: 30,
+  });
+  live.players[0].position = 1;
+  live.phase = 'action';
+  live.pendingBuySpaceIndex = 1;
+  live.hasRolledThisTurn = true;
+  live = gameReducer(live, { type: 'DECLINE_PROPERTY', playerId: 'local-p1', now: 1000 }).state;
+  assert.equal(live.activeAuction?.endsAt, 31000);
+});
+
+test('formatActiveCardForViewer personalizes SMS Alert copy per observer', () => {
+  const state = createLocalHotseatState(['Alex', 'Sam', 'Maya']);
+  const display = {
+    card: {
+      id: 'sms-1',
+      deck: 'bank_statement' as const,
+      title: 'Goa Trip Bill Split',
+      description: 'Collect ₹500 from every player',
+      effect: { type: 'collect_each' as const, amount: 500 },
+    },
+    playerId: 'local-p1',
+    playerName: 'Alex',
+    deltas: { 'local-p1': 1000, 'local-p2': -500, 'local-p3': -500 },
+    resolvedAmount: 1000,
+  };
+
+  const actorView = formatActiveCardForViewer(display, 'local-p1', state.players);
+  assert.match(actorView.headline, /^You received/i);
+  assert.match(actorView.personalNote ?? '', /^\+₹1,000/);
+
+  const observerView = formatActiveCardForViewer(display, 'local-p2', state.players);
+  assert.match(observerView.headline, /^Alex received/i);
+  assert.match(observerView.message, /you paid/i);
+  assert.match(observerView.personalNote ?? '', /^-₹500/);
+});
+
+test('trade value gap blocks BOTH sides symmetrically and off-turn queue auto-sends on turn start', () => {
+  let state = createLocalHotseatState(['Alex', 'Sam']);
+  state.spaces[1].ownerId = 'local-p1';
+  state.spaces[3].ownerId = 'local-p2';
+
+  // Overpay by > 5000 blocked
+  const overpay = validateTradeOffer(state, {
+    fromPlayerId: 'local-p1',
+    toPlayerId: 'local-p2',
+    offerCash: 6000,
+    offerSpaces: [],
+    offerWaivers: 0,
+    requestCash: 0,
+    requestSpaces: [3], // ₹600 -> gap ₹5,400
+    requestWaivers: 0,
+  });
+  assert.equal(overpay.ok, false);
+
+  // Underpay by > 5000 blocked
+  const underpay = validateTradeOffer(state, {
+    fromPlayerId: 'local-p1',
+    toPlayerId: 'local-p2',
+    offerCash: 0,
+    offerSpaces: [1], // ₹600
+    offerWaivers: 0,
+    requestCash: 6000, // gap ₹5,400
+    requestSpaces: [],
+    requestWaivers: 0,
+  });
+  assert.equal(underpay.ok, false);
+
+  // Sam queues a valid trade while it is Alex's turn
+  const qRes = gameReducer(state, {
+    type: 'PROPOSE_TRADE',
+    id: 'q-1',
+    queue: true,
+    offer: {
+      fromPlayerId: 'local-p2',
+      toPlayerId: 'local-p1',
+      offerCash: 0,
+      offerSpaces: [3],
+      offerWaivers: 0,
+      requestCash: 0,
+      requestSpaces: [1],
+      requestWaivers: 0,
+    },
+  });
+  assert.equal(qRes.error, undefined);
+  assert.equal(qRes.state.pendingTrades[0].status, 'queued');
+
+  // When Alex finishes turn (auto-pass), Sam's queued trade auto-promotes to 'pending'
+  const nextTurn = gameReducer(qRes.state, { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 1, die2: 3 });
+  assert.equal(nextTurn.state.activePlayerIndex, 1);
+  assert.equal(nextTurn.state.pendingTrades[0].status, 'pending');
+
+  // Category rivals QoL helper spots Sam holding Zomato in Everyday Essentials
+  const rivals = getCategoryRivals(state, 'local-p1', 'essentials');
+  assert.equal(rivals.length, 1);
+  assert.equal(rivals[0].ownerId, 'local-p2');
+});
+
+test('human-only disconnect majority voting defaults to skip, activates Hard Bot proxy, and clears on reconnect', () => {
+  let state = createInitialGameState('vote-room', 'p2p', RULES_PRESETS.classic);
+  const add = (id: string, name: string, colorIdx: number, tokenIdx: number, isHost = false, isBot = false) => {
+    state = gameReducer(state, {
+      type: 'JOIN_LOBBY',
+      player: {
+        id,
+        peerId: isBot ? null : `peer-${id}`,
+        name,
+        accentColor: PLAYER_ACCENT_COLORS[colorIdx],
+        tokenShape: TOKEN_OPTIONS[tokenIdx].id,
+        avatarDataUrl: null,
+        isHost,
+        isBot,
+        botDifficulty: isBot ? 'medium' : undefined,
+        connectionStatus: 'connected',
+      },
+    }).state;
+  };
+  add('p1', 'Host', 0, 0, true, false);
+  add('p2', 'Bob', 1, 1, false, false);
+  add('p3', 'Cara', 2, 2, false, false);
+  add('p4', 'Offline', 3, 3, false, false);
+  add('b1', 'BotOne', 4, 4, false, true);
+  state = gameReducer(state, { type: 'START_GAME', playerId: 'p1', seed: 42 }).state;
+
+  // Disconnect p4
+  state = gameReducer(state, { type: 'SET_PEER_STATUS', playerId: 'p4', status: 'reconnecting' }).state;
+  const offlineP = state.players.find((p) => p.id === 'p4')!;
+  assert.equal(isSkippedOfflinePlayer(state, offlineP), true);
+
+  // Only 3 connected real humans vote (bot excluded)
+  const voters = getConnectedHumanVoterIds(state, 'p4');
+  assert.deepEqual(voters.sort(), ['p1', 'p2', 'p3']);
+
+  // Host proposes Hard Bot proxy (auto-votes for proposal: 1/2 needed)
+  state = gameReducer(state, {
+    type: 'PROPOSE_DISCONNECT_POLICY',
+    hostPlayerId: 'p1',
+    targetPlayerId: 'p4',
+    proposedPolicy: 'bot_proxy',
+  }).state;
+  assert.equal(isSkippedOfflinePlayer(state, offlineP), true); // Still skipping until majority!
+
+  // Second real player votes bot_proxy -> 2/3 majority -> Hard Bot proxy active
+  state = gameReducer(state, {
+    type: 'CAST_DISCONNECT_VOTE',
+    voterPlayerId: 'p2',
+    vote: 'bot_proxy',
+  }).state;
+  assert.equal(state.activeDisconnectVote, null);
+  assert.equal(isBotProxiedPlayer(state, state.players.find((p) => p.id === 'p4')!), true);
+
+  // Reconnect restores human control and clears policy
+  state = gameReducer(state, { type: 'RECONNECT_PLAYER', playerId: 'p4', peerId: 'peer-p4-new' }).state;
+  const back = state.players.find((p) => p.id === 'p4')!;
+  assert.equal(back.connectionStatus, 'connected');
+  assert.equal(isBotProxiedPlayer(state, back), false);
+  assert.equal(state.disconnectPolicies?.['p4'], undefined);
 });

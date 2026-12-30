@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeftRight, Sparkles, X } from 'lucide-react';
+import { AlertCircle, ArrowLeftRight, Clock, Sparkles, X } from 'lucide-react';
 import {
   canTradeSpace,
   formatMoney,
+  getMaxTradeValueGap,
   getSpaceTradeValue,
   summarizeTradeValue,
+  validateTradeOffer,
 } from '../game/rules';
 import type { GameState, TradeOffer } from '../game/types';
 import { BrandLogo } from './BrandLogo';
@@ -14,7 +16,9 @@ interface TradeModalProps {
   fromPlayerId: string;
   toPlayerId: string;
   initialOffer?: TradeOffer | null;
-  onPropose: (offer: Omit<TradeOffer, 'id' | 'createdAt' | 'status'>) => void;
+  isMyTurn?: boolean;
+  isEditingQueued?: boolean;
+  onPropose: (offer: Omit<TradeOffer, 'id' | 'createdAt' | 'status'>, queue: boolean) => void;
   onClose: () => void;
 }
 
@@ -23,6 +27,8 @@ export function TradeModal({
   fromPlayerId,
   toPlayerId,
   initialOffer,
+  isMyTurn = true,
+  isEditingQueued = false,
   onPropose,
   onClose,
 }: TradeModalProps) {
@@ -73,8 +79,8 @@ export function TradeModal({
     setList(list.includes(idx) ? list.filter((i) => i !== idx) : [...list, idx]);
   };
 
-  const handleSubmit = () => {
-    onPropose({
+  const validation = useMemo(() => {
+    return validateTradeOffer(state, {
       fromPlayerId: fromPlayer.id,
       toPlayerId: toPlayer.id,
       offerCash,
@@ -84,6 +90,36 @@ export function TradeModal({
       requestSpaces,
       requestWaivers,
     });
+  }, [
+    state,
+    fromPlayer.id,
+    toPlayer.id,
+    offerCash,
+    offerSpaces,
+    offerWaivers,
+    requestCash,
+    requestSpaces,
+    requestWaivers,
+  ]);
+
+  const maxGap = getMaxTradeValueGap(state);
+  const gapExceeded = validation.gap > maxGap;
+
+  const handleSubmit = () => {
+    if (!validation.ok) return;
+    onPropose(
+      {
+        fromPlayerId: fromPlayer.id,
+        toPlayerId: toPlayer.id,
+        offerCash,
+        offerSpaces,
+        offerWaivers,
+        requestCash,
+        requestSpaces,
+        requestWaivers,
+      },
+      !isMyTurn
+    );
     onClose();
   };
 
@@ -114,7 +150,13 @@ export function TradeModal({
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#2D333D]">
           <div className="flex items-center gap-2 font-display font-bold text-base">
             <ArrowLeftRight className="w-4 h-4 text-[#D4A14A]" />
-            <span>Propose Trade</span>
+            <span>
+              {isEditingQueued
+                ? 'Edit Queued Trade'
+                : isMyTurn
+                  ? 'Propose Trade'
+                  : 'Queue Trade for Your Turn'}
+            </span>
           </div>
           <button
             type="button"
@@ -139,16 +181,31 @@ export function TradeModal({
                 </span>
               </div>
 
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="text-[#9DA5B4]">Cash</span>
-                  <span className="font-mono font-bold tabular-nums">{formatMoney(offerCash)}</span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[#9DA5B4] font-mono">₹</span>
+                    <input
+                      type="number"
+                      aria-label="Offer cash amount"
+                      min={0}
+                      max={fromPlayer.cash}
+                      step={100}
+                      value={offerCash}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        setOfferCash(Number.isFinite(raw) ? Math.max(0, Math.min(fromPlayer.cash, Math.round(raw))) : 0);
+                      }}
+                      className="w-24 bg-[#151920] border border-[#2D333D] rounded px-2.5 py-0.5 text-right font-mono font-bold text-xs tabular-nums focus:outline-none focus:border-[#D4A14A] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                  </div>
                 </div>
                 <input
                   type="range"
                   min={0}
                   max={fromPlayer.cash}
-                  step={1000}
+                  step={100}
                   value={offerCash}
                   onChange={(e) => setOfferCash(Number(e.target.value))}
                   className="vp-slider w-full"
@@ -157,7 +214,7 @@ export function TradeModal({
 
               {fromPlayer.waiverCards > 0 && (
                 <label className="flex items-center justify-between text-xs cursor-pointer">
-                  <span>Jail Pass card(s) ({formatMoney(5000)} est.)</span>
+                  <span>Jail Pass card(s) ({formatMoney(500)} est.)</span>
                   <input
                     type="number"
                     min={0}
@@ -213,16 +270,31 @@ export function TradeModal({
                 </span>
               </div>
 
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="text-[#9DA5B4]">Cash</span>
-                  <span className="font-mono font-bold tabular-nums">{formatMoney(requestCash)}</span>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[#9DA5B4] font-mono">₹</span>
+                    <input
+                      type="number"
+                      aria-label="Request cash amount"
+                      min={0}
+                      max={toPlayer.cash}
+                      step={100}
+                      value={requestCash}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        setRequestCash(Number.isFinite(raw) ? Math.max(0, Math.min(toPlayer.cash, Math.round(raw))) : 0);
+                      }}
+                      className="w-24 bg-[#151920] border border-[#2D333D] rounded px-2.5 py-0.5 text-right font-mono font-bold text-xs tabular-nums focus:outline-none focus:border-[#D4A14A] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                  </div>
                 </div>
                 <input
                   type="range"
                   min={0}
                   max={toPlayer.cash}
-                  step={1000}
+                  step={100}
                   value={requestCash}
                   onChange={(e) => setRequestCash(Number(e.target.value))}
                   className="vp-slider w-full"
@@ -231,7 +303,7 @@ export function TradeModal({
 
               {toPlayer.waiverCards > 0 && (
                 <label className="flex items-center justify-between text-xs cursor-pointer">
-                  <span>Jail Pass card(s) ({formatMoney(5000)} est.)</span>
+                  <span>Jail Pass card(s) ({formatMoney(500)} est.)</span>
                   <input
                     type="number"
                     min={0}
@@ -284,9 +356,9 @@ export function TradeModal({
               <div className="flex items-center gap-2 font-mono tabular-nums">
                 <span
                   className={
-                    summary.netForSender > 3000
+                    summary.netForSender > 300
                       ? 'text-[#86EFAC] font-bold'
-                      : summary.netForSender < -3000
+                      : summary.netForSender < -300
                         ? 'text-[#FCA5A5] font-bold'
                         : 'text-[#D4A14A] font-bold'
                   }
@@ -360,8 +432,27 @@ export function TradeModal({
                 ))}
               </div>
             )}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] font-mono">
+              <span className={gapExceeded ? 'text-[#FCA5A5] font-bold' : 'text-[#9DA5B4]'}>
+                Value Gap: {formatMoney(validation.gap)} / {formatMoney(maxGap)} limit
+              </span>
+              {!isMyTurn && (
+                <span className="inline-flex items-center gap-1 text-[#93C5FD]">
+                  <Clock className="w-3 h-3" />
+                  Auto-sends when your turn starts
+                </span>
+              )}
+            </div>
+
+            {hasContent && !validation.ok && validation.reason && (
+              <div className="flex items-start gap-2 rounded-lg bg-[#450A0A]/80 border border-[#EF4444]/60 px-3 py-2 text-[11px] text-[#FEE2E2]">
+                <AlertCircle className="w-4 h-4 shrink-0 text-[#FCA5A5] mt-0.5" />
+                <span>{validation.reason}</span>
+              </div>
+            )}
+
             <div className="text-[10px] text-[#9DA5B4]/75">
-              * Mortgaged brands are valued at 65% of mortgage value.
+              * Mortgaged brands are valued at 65% of mortgage value. Both sides are blocked if the value gap exceeds {formatMoney(maxGap)}.
             </div>
           </div>
         </div>
@@ -376,11 +467,15 @@ export function TradeModal({
           </button>
           <button
             type="button"
-            disabled={!hasContent}
+            disabled={!hasContent || !validation.ok}
             onClick={handleSubmit}
             className="px-5 py-2 rounded-lg text-xs font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
-            Send Trade Offer
+            {isEditingQueued
+              ? 'Update Queued Offer'
+              : isMyTurn
+                ? 'Send Trade Offer'
+                : 'Queue for My Turn'}
           </button>
         </div>
       </div>

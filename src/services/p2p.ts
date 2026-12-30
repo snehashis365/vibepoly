@@ -14,6 +14,7 @@ export interface P2PCallbacks {
   onStatusChange?: (status: P2PConnectionStatus, peerCount: number) => void;
   onDicePhase?: (label: string | null) => void;
   onError?: (message: string) => void;
+  shouldAnnounceReconnect?: () => boolean;
 }
 
 interface RollPacket {
@@ -122,6 +123,13 @@ export class P2PRoomClient {
         if (snap.phase === 'lobby') {
           const joinAction = this.buildSelfJoinAction(false);
           this.sendActionFn?.(joinAction as unknown as JsonSafe, peerId).catch(() => {});
+        } else if (this.callbacks.shouldAnnounceReconnect?.() && this.selfPeerId) {
+          const reconnectAction: GameAction = {
+            type: 'RECONNECT_PLAYER',
+            playerId: this.currentProfile.id,
+            peerId: this.selfPeerId,
+          };
+          this.sendActionFn?.(reconnectAction as unknown as JsonSafe, peerId).catch(() => {});
         }
       }),
       room.onPeerLeave(({ peerId }) => {
@@ -404,4 +412,61 @@ export class P2PRoomClient {
       this.room = null;
     }
   }
+}
+
+/** Silently probes a P2P room to check whether a live match snapshot responds. */
+export async function probeRoomLive(roomId: string, timeoutMs = 2800): Promise<GameState | null> {
+  let tempRoom: Room | null = null;
+  let settled = false;
+  const unsubs: Array<() => void> = [];
+  let timer: number | null = null;
+
+  return new Promise<GameState | null>((resolve) => {
+    const finish = (state: GameState | null) => {
+      if (settled) return;
+      settled = true;
+      if (timer) window.clearTimeout(timer);
+      for (const u of unsubs) {
+        try {
+          u();
+        } catch {
+          // ignore
+        }
+      }
+      if (tempRoom) {
+        tempRoom.leave().catch(() => {});
+        tempRoom = null;
+      }
+      resolve(state);
+    };
+
+    try {
+      tempRoom = joinRoom({ appId: APP_ID }, roomId);
+      const syncChannel = tempRoom.makeAction<JsonSafe>('vp_sync');
+      unsubs.push(
+        tempRoom.onPeerJoin(({ peerId }) => {
+          syncChannel.send({ kind: 'request' }, { target: peerId }).catch(() => {});
+        }),
+        syncChannel.onMessage((data) => {
+          const pkt = data as unknown as SyncPacket;
+          if (pkt && pkt.kind === 'response' && pkt.state) {
+            const candidate = pkt.state as unknown as GameState;
+            if (
+              candidate &&
+              candidate.roomId === roomId &&
+              Array.isArray(candidate.spaces) &&
+              candidate.spaces.length === 40 &&
+              Array.isArray(candidate.players) &&
+              candidate.phase !== 'game_over'
+            ) {
+              finish(candidate);
+            }
+          }
+        })
+      );
+      timer = window.setTimeout(() => finish(null), timeoutMs);
+    } catch {
+      finish(null);
+    }
+  });
 }

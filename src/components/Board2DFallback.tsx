@@ -41,7 +41,7 @@ function Tile2D({
         gridColumn: col,
         boxShadow: owner ? `inset 0 0 0 2px ${owner.accentColor}` : undefined,
       }}
-      className={`relative flex flex-col justify-between p-1 text-left bg-[#FFFFFF] text-[#111827] border transition-colors overflow-hidden cursor-pointer hover:z-10 hover:ring-2 hover:ring-[#D4A14A] ${
+      className={`relative flex flex-col justify-between p-1.5 text-left bg-[#FFFFFF] text-[#111827] border transition-colors overflow-hidden cursor-pointer hover:z-10 hover:ring-2 hover:ring-[#D4A14A] ${
         highlighted
           ? 'border-[#F59E0B] ring-2 ring-[#F59E0B]'
           : owner
@@ -52,7 +52,7 @@ function Tile2D({
     >
       {space.kind === 'property' ? (
         <div
-          className="w-full h-2 rounded-[2px] shrink-0"
+          className="w-full h-1.5 rounded-[2px] shrink-0"
           style={{ backgroundColor: space.color }}
         />
       ) : (
@@ -62,17 +62,17 @@ function Tile2D({
         />
       )}
 
-      <div className="flex flex-col items-center justify-center gap-0.5 w-full my-auto min-w-0 text-center">
+      <div className="flex flex-col items-center justify-center gap-0.5 w-full px-0.5 my-auto min-w-0 text-center">
         {space.price > 0 ? (
-          <BrandLogo spaceIndex={space.index} size={22} />
+          <BrandLogo spaceIndex={space.index} size={20} />
         ) : (
-          <SpecialTileArt kind={space.kind} spaceIndex={space.index} size={24} />
+          <SpecialTileArt kind={space.kind} spaceIndex={space.index} size={22} />
         )}
         <div
           className={`leading-tight font-bold font-display max-w-full ${
             space.price > 0
-              ? 'text-[7.5px] whitespace-nowrap truncate'
-              : 'text-[8px] line-clamp-2'
+              ? 'text-[7px] whitespace-nowrap truncate'
+              : 'text-[7.5px] line-clamp-2'
           }`}
         >
           {space.shortName}
@@ -80,7 +80,7 @@ function Tile2D({
       </div>
 
       {occupants.length > 0 && (
-        <div className="flex flex-wrap justify-center items-center gap-[1px] max-w-full overflow-hidden">
+        <div className="flex flex-wrap justify-center items-center gap-[1px] max-w-full shrink-0 mt-auto">
           {occupants.map((p) => {
             const isActive =
               state.phase !== 'lobby' &&
@@ -95,10 +95,14 @@ function Tile2D({
                   255
                 : 0;
             const ink = lum > 0.56 ? '#111827' : '#FFFFFF';
+            const chipSize =
+              occupants.length >= 4
+                ? 'w-[11px] h-[11px] text-[6px]'
+                : 'w-3 h-3 text-[6.5px]';
             return (
               <span
                 key={p.id}
-                className={`inline-flex items-center justify-center w-3 h-3 rounded-full text-[6.5px] font-black leading-none border shadow-sm shrink-0 ${
+                className={`inline-flex items-center justify-center ${chipSize} rounded-full font-black leading-none border shadow-sm shrink-0 ${
                   isActive
                     ? 'border-[#FFFFFF] ring-1 ring-[#FFD600] z-10'
                     : 'border-[#FFFFFF]'
@@ -113,22 +117,24 @@ function Tile2D({
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-0.5 w-full mt-auto">
-        <span className="text-[7.5px] font-mono tabular-nums text-[#475569] leading-none">
-          {space.price > 0
-            ? formatCompactINR(space.price)
-            : space.taxAmount
-              ? `-${formatCompactINR(space.taxAmount)}`
-              : ''}
-        </span>
-        {space.level > 0 && (
-          <span
-            className="text-[8px] font-mono font-bold px-0.5 rounded bg-[#181B22] text-[#D4A14A] leading-tight"
-          >
-            {space.level === 5 ? 'HQ' : `${space.level}`}
+      {(space.price > 0 || Boolean(space.taxAmount) || space.level > 0) && (
+        <div className="flex items-center justify-between gap-0.5 w-full mt-auto">
+          <span className="text-[7.5px] font-mono tabular-nums text-[#475569] leading-none">
+            {space.price > 0
+              ? formatCompactINR(space.price)
+              : space.taxAmount
+                ? `-${formatCompactINR(space.taxAmount)}`
+                : ''}
           </span>
-        )}
-      </div>
+          {space.level > 0 && (
+            <span
+              className="text-[8px] font-mono font-bold px-0.5 rounded bg-[#181B22] text-[#D4A14A] leading-tight"
+            >
+              {space.level === 5 ? 'HQ' : `${space.level}`}
+            </span>
+          )}
+        </div>
+      )}
 
       {owner && (
         <div
@@ -169,9 +175,6 @@ export function Board2DFallback({
             <div className="bg-[#DC2626] border-2 border-white px-5 py-2.5 rounded-lg shadow-md">
               <div className="font-display font-extrabold tracking-tight text-xl sm:text-3xl text-white">
                 VIBEPOLY
-              </div>
-              <div className="font-mono text-[10px] text-[#FEF08A] tracking-wider font-bold">
-                INDIA EDITION · ₹
               </div>
             </div>
             {state.lastDice && (

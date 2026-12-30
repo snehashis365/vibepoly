@@ -50,28 +50,87 @@ export function SpecialTileArt({ kind, spaceIndex, size = 44, className = '' }: 
   if (kind === 'audit') {
     return (
       <svg viewBox="0 0 96 96" style={s} className={`shrink-0 ${className}`} aria-hidden>
-        {/* Just visiting L-walkway */}
-        <rect x="6" y="6" width="84" height="84" rx="12" fill="#FEF3C7" stroke="#B45309" strokeWidth="3" />
-        {/* Inner Jail cell */}
-        <rect x="26" y="10" width="60" height="58" rx="6" fill="#475569" stroke="#0F172A" strokeWidth="3" />
-        {/* Little cheeky prisoner peeking */}
-        <circle cx="56" cy="38" r="13" fill="#FCD34D" stroke="#0F172A" strokeWidth="2" />
-        <circle cx="51" cy="36" r="2.2" fill="#0F172A" />
-        <circle cx="61" cy="36" r="2.2" fill="#0F172A" />
-        <path d="M51 44 Q56 41 61 44" fill="none" stroke="#0F172A" strokeWidth="2" strokeLinecap="round" />
-        <rect x="44" y="49" width="24" height="17" rx="4" fill="#F8FAFC" stroke="#0F172A" strokeWidth="2" />
-        <rect x="44" y="54" width="24" height="4" fill="#0F172A" />
-        <rect x="44" y="61" width="24" height="4" fill="#0F172A" />
-        {/* Iron cell bars */}
-        <g stroke="#CBD5E1" strokeWidth="4.5" strokeLinecap="round">
-          <line x1="36" y1="12" x2="36" y2="66" />
-          <line x1="49" y1="12" x2="49" y2="66" />
-          <line x1="62" y1="12" x2="62" y2="66" />
-          <line x1="75" y1="12" x2="75" y2="66" />
+        <defs>
+          <linearGradient id="jailCellBg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#1E293B" />
+            <stop offset="100%" stopColor="#334155" />
+          </linearGradient>
+          <linearGradient id="jailBar" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#64748B" />
+            <stop offset="45%" stopColor="#F1F5F9" />
+            <stop offset="100%" stopColor="#475569" />
+          </linearGradient>
+        </defs>
+        {/* Amber Just Visiting walkway */}
+        <rect x="4" y="4" width="88" height="88" rx="14" fill="#FEF3C7" stroke="#B45309" strokeWidth="3.5" />
+        {/* Side vertical JUST text */}
+        <text
+          x="13"
+          y="40"
+          textAnchor="middle"
+          fontSize="7"
+          fontWeight="900"
+          fill="#92400E"
+          letterSpacing="1"
+          transform="rotate(-90 13 40)"
+        >
+          JUST
+        </text>
+        {/* Dark brick cell */}
+        <rect x="23" y="9" width="64" height="58" rx="7" fill="url(#jailCellBg)" stroke="#0F172A" strokeWidth="3" />
+        {/* Subtle stone brick lines */}
+        <g stroke="#475569" strokeWidth="1.2" opacity="0.65">
+          <line x1="25" y1="22" x2="85" y2="22" />
+          <line x1="25" y1="36" x2="85" y2="36" />
+          <line x1="25" y1="50" x2="85" y2="50" />
+          <line x1="40" y1="10" x2="40" y2="22" />
+          <line x1="66" y1="10" x2="66" y2="22" />
+          <line x1="53" y1="22" x2="53" y2="36" />
+          <line x1="36" y1="36" x2="36" y2="50" />
+          <line x1="70" y1="36" x2="70" y2="50" />
         </g>
-        <rect x="26" y="31" width="60" height="5" fill="#94A3B8" stroke="#0F172A" strokeWidth="1.5" />
-        {/* Visiting strip labels */}
-        <text x="52" y="81" textAnchor="middle" fontSize="9.5" fontWeight="900" fill="#92400E" letterSpacing="0.5">
+        {/* Overhead cell spotlight glow */}
+        <ellipse cx="55" cy="22" rx="22" ry="11" fill="#FEF08A" opacity="0.16" />
+        {/* Striped prisoner behind bars */}
+        <path d="M39 65 C39 50 71 50 71 65 Z" fill="#F8FAFC" stroke="#0F172A" strokeWidth="2" />
+        <rect x="41" y="54" width="28" height="3.5" fill="#1E293B" />
+        <rect x="40" y="60" width="30" height="3.5" fill="#1E293B" />
+        {/* Prisoner face + cap */}
+        <circle cx="55" cy="39" r="13.5" fill="#FCD34D" stroke="#0F172A" strokeWidth="2.2" />
+        <path d="M42 35 Q55 24 68 35 Z" fill="#1E293B" stroke="#0F172A" strokeWidth="1.8" />
+        <rect x="44" y="29" width="22" height="2.8" rx="1" fill="#F8FAFC" />
+        {/* Expressive eyebrows, wide eyes & cheeky grin */}
+        <path d="M46 36 L52 37.5" stroke="#0F172A" strokeWidth="2" strokeLinecap="round" />
+        <path d="M64 36 L58 37.5" stroke="#0F172A" strokeWidth="2" strokeLinecap="round" />
+        <circle cx="49.5" cy="40.5" r="3" fill="#FFFFFF" stroke="#0F172A" strokeWidth="1" />
+        <circle cx="60.5" cy="40.5" r="3" fill="#FFFFFF" stroke="#0F172A" strokeWidth="1" />
+        <circle cx="50.5" cy="40.5" r="1.4" fill="#0F172A" />
+        <circle cx="61.5" cy="40.5" r="1.4" fill="#0F172A" />
+        <path d="M49 46.5 Q55 51 61 46" fill="none" stroke="#0F172A" strokeWidth="2" strokeLinecap="round" />
+        {/* Metallic chrome steel bars */}
+        {[33, 44, 55, 66, 77].map((bx) => (
+          <g key={bx}>
+            <rect x={bx - 2.6} y="10" width="5.2" height="56" rx="1.5" fill="url(#jailBar)" stroke="#0F172A" strokeWidth="1.3" />
+          </g>
+        ))}
+        {/* Horizontal bolted crossbeam */}
+        <rect x="24" y="27" width="62" height="5.5" rx="1" fill="#94A3B8" stroke="#0F172A" strokeWidth="1.4" />
+        <circle cx="29" cy="29.8" r="1.3" fill="#0F172A" />
+        <circle cx="81" cy="29.8" r="1.3" fill="#0F172A" />
+        {/* Prisoner stubby hands gripping two bars */}
+        <circle cx="44" cy="46" r="4.2" fill="#FCD34D" stroke="#0F172A" strokeWidth="1.6" />
+        <circle cx="66" cy="46" r="4.2" fill="#FCD34D" stroke="#0F172A" strokeWidth="1.6" />
+        {/* Brass padlock on corner */}
+        <path d="M74 52 C74 47 82 47 82 52" fill="none" stroke="#CBD5E1" strokeWidth="2.4" />
+        <rect x="72" y="52" width="12" height="10" rx="2.5" fill="#F59E0B" stroke="#78350F" strokeWidth="1.6" />
+        <circle cx="78" cy="56.5" r="1.5" fill="#451A03" />
+        {/* Crisp IN JAIL red badge */}
+        <rect x="33" y="53" width="37" height="12" rx="3" fill="#DC2626" stroke="#FFFFFF" strokeWidth="1.2" />
+        <text x="51.5" y="61.5" textAnchor="middle" fontSize="7.4" fontWeight="900" fill="#FFFFFF" letterSpacing="0.4">
+          IN JAIL
+        </text>
+        {/* Bottom Visiting label */}
+        <text x="54" y="81" textAnchor="middle" fontSize="8.8" fontWeight="900" fill="#92400E" letterSpacing="0.6">
           JUST VISITING
         </text>
       </svg>
@@ -110,28 +169,84 @@ export function SpecialTileArt({ kind, spaceIndex, size = 44, className = '' }: 
   if (kind === 'go_to_audit') {
     return (
       <svg viewBox="0 0 96 96" style={s} className={`shrink-0 ${className}`} aria-hidden>
-        <circle cx="48" cy="48" r="42" fill="#DBEAFE" stroke="#1D4ED8" strokeWidth="3.5" />
-        {/* Policeman shoulders */}
-        <path d="M22 86 C24 64 72 64 74 86 Z" fill="#1E3A8A" stroke="#0F172A" strokeWidth="2.5" />
-        {/* Gold badge */}
-        <polygon points="36,72 40,70 44,72 43,78 40,81 37,78" fill="#FACC15" stroke="#854D0E" strokeWidth="1.5" />
-        {/* Head */}
-        <circle cx="48" cy="46" r="18" fill="#FDBA74" stroke="#0F172A" strokeWidth="2.5" />
-        {/* Classic police cap */}
-        <path d="M28 36 L48 18 L68 36 Z" fill="#1E40AF" stroke="#0F172A" strokeWidth="2.5" strokeLinejoin="round" />
-        <rect x="27" y="34" width="42" height="7" rx="3" fill="#0F172A" />
-        <circle cx="48" cy="28" r="4.5" fill="#FACC15" stroke="#854D0E" strokeWidth="1.5" />
-        {/* Determined eyes & mustache */}
-        <path d="M39 42 L44 44" stroke="#0F172A" strokeWidth="2.5" strokeLinecap="round" />
-        <path d="M57 42 L52 44" stroke="#0F172A" strokeWidth="2.5" strokeLinecap="round" />
-        <circle cx="42" cy="47" r="2.2" fill="#0F172A" />
-        <circle cx="54" cy="47" r="2.2" fill="#0F172A" />
-        <path d="M37 55 Q43 50 48 54 Q53 50 59 55 Q54 60 48 56 Q42 60 37 55 Z" fill="#451A03" />
-        {/* Cartoon whistle */}
-        <circle cx="67" cy="60" r="6" fill="#E2E8F0" stroke="#0F172A" strokeWidth="2" />
-        <rect x="57" y="54" width="8" height="4" rx="1" fill="#CBD5E1" stroke="#0F172A" strokeWidth="1.5" />
-        {/* Red alert siren dot */}
-        <circle cx="22" cy="24" r="6" fill="#EF4444" stroke="#FFFFFF" strokeWidth="2" />
+        <defs>
+          <radialGradient id="sirenRed" cx="20%" cy="22%" r="55%">
+            <stop offset="0%" stopColor="#FCA5A5" />
+            <stop offset="100%" stopColor="#EFF6FF" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="sirenBlue" cx="82%" cy="22%" r="55%">
+            <stop offset="0%" stopColor="#93C5FD" />
+            <stop offset="100%" stopColor="#EFF6FF" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <rect x="4" y="4" width="88" height="88" rx="14" fill="#EFF6FF" stroke="#1E3A8A" strokeWidth="3.5" />
+        <rect x="6" y="6" width="84" height="84" rx="12" fill="url(#sirenRed)" />
+        <rect x="6" y="6" width="84" height="84" rx="12" fill="url(#sirenBlue)" />
+        {/* Flashing siren orbs */}
+        <circle cx="18" cy="20" r="6.5" fill="#EF4444" stroke="#FFFFFF" strokeWidth="2" />
+        <circle cx="78" cy="20" r="6.5" fill="#2563EB" stroke="#FFFFFF" strokeWidth="2" />
+        {/* Subtle comic action rays */}
+        <g stroke="#1E3A8A" strokeWidth="1.5" strokeLinecap="round" opacity="0.25">
+          <line x1="48" y1="9" x2="48" y2="16" />
+          <line x1="30" y1="12" x2="34" y2="19" />
+          <line x1="66" y1="12" x2="62" y2="19" />
+        </g>
+        {/* Officer uniform shoulders & tie */}
+        <path d="M18 82 C20 57 76 57 78 82 Z" fill="#1E3A8A" stroke="#0F172A" strokeWidth="2.5" />
+        {/* Shoulder epaulets */}
+        <rect x="22" y="62" width="11" height="4.5" rx="2" fill="#FACC15" stroke="#854D0E" strokeWidth="1.2" />
+        <rect x="63" y="62" width="11" height="4.5" rx="2" fill="#FACC15" stroke="#854D0E" strokeWidth="1.2" />
+        {/* White collar & red tie */}
+        <polygon points="41,60 48,68 55,60" fill="#FFFFFF" stroke="#0F172A" strokeWidth="1.4" />
+        <polygon points="46,66 50,66 51.5,79 48,82 44.5,79" fill="#DC2626" stroke="#7F1D1D" strokeWidth="1.1" />
+        {/* Gold 5-point badge */}
+        <polygon points="34,69 36,72 39.5,72.5 37,75 37.5,78.5 34,76.8 30.5,78.5 31,75 28.5,72.5 32,72" fill="#FACC15" stroke="#854D0E" strokeWidth="1.1" />
+        {/* Dangling silver handcuffs on left */}
+        <g stroke="#475569" strokeWidth="2.4" fill="none">
+          <circle cx="19" cy="60" r="6" />
+          <circle cx="15" cy="70" r="5" />
+          <line x1="19" y1="54" x2="19" y2="49" stroke="#0F172A" strokeWidth="2" />
+        </g>
+        {/* Neck & head */}
+        <rect x="42" y="54" width="12" height="9" rx="3" fill="#FDBA74" stroke="#0F172A" strokeWidth="2" />
+        <circle cx="48" cy="43" r="16.5" fill="#FDBA74" stroke="#0F172A" strokeWidth="2.5" />
+        {/* Ears */}
+        <circle cx="31" cy="44" r="3.8" fill="#FDBA74" stroke="#0F172A" strokeWidth="2" />
+        <circle cx="65" cy="44" r="3.8" fill="#FDBA74" stroke="#0F172A" strokeWidth="2" />
+        {/* Peaked police cap with glossy visor */}
+        <path d="M27 33 C30 16 66 16 69 33 Z" fill="#1D4ED8" stroke="#0F172A" strokeWidth="2.4" strokeLinejoin="round" />
+        <rect x="27" y="29" width="42" height="5" rx="1.5" fill="#FACC15" stroke="#854D0E" strokeWidth="1.1" />
+        <path d="M28 33 Q48 39 68 33 L67 36 Q48 42 29 36 Z" fill="#0F172A" />
+        <circle cx="48" cy="24" r="4.8" fill="#FACC15" stroke="#854D0E" strokeWidth="1.4" />
+        <circle cx="48" cy="24" r="1.8" fill="#1E3A8A" />
+        {/* Stern cartoon brows, bright eyes & rosy cheeks */}
+        <path d="M36 40 L44 42.5" stroke="#0F172A" strokeWidth="2.6" strokeLinecap="round" />
+        <path d="M60 40 L52 42.5" stroke="#0F172A" strokeWidth="2.6" strokeLinecap="round" />
+        <ellipse cx="41" cy="45.5" rx="3.2" ry="3.4" fill="#FFFFFF" stroke="#0F172A" strokeWidth="1.1" />
+        <ellipse cx="55" cy="45.5" rx="3.2" ry="3.4" fill="#FFFFFF" stroke="#0F172A" strokeWidth="1.1" />
+        <circle cx="41.5" cy="45.5" r="1.6" fill="#0F172A" />
+        <circle cx="55.5" cy="45.5" r="1.6" fill="#0F172A" />
+        <circle cx="36" cy="50" r="2.6" fill="#F87171" opacity="0.45" />
+        <circle cx="60" cy="50" r="2.6" fill="#F87171" opacity="0.45" />
+        {/* Iconic curled handlebar mustache */}
+        <path
+          d="M32 51 Q39 46 48 51 Q57 46 64 51 Q66 56 60 56 Q54 57 48 53 Q42 57 36 56 Q30 56 32 51 Z"
+          fill="#29150A"
+          stroke="#0F172A"
+          strokeWidth="1.2"
+        />
+        {/* White-gloved hand & shiny whistle */}
+        <circle cx="71" cy="56" r="5.5" fill="#F8FAFC" stroke="#0F172A" strokeWidth="2" />
+        <circle cx="76" cy="50" r="5" fill="#E2E8F0" stroke="#0F172A" strokeWidth="1.8" />
+        <rect x="66" y="47" width="8" height="3.8" rx="1" fill="#CBD5E1" stroke="#0F172A" strokeWidth="1.3" />
+        {/* Whistle sound puffs */}
+        <path d="M81 42 Q85 45 81 48" fill="none" stroke="#DC2626" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M84 39 Q90 45 84 51" fill="none" stroke="#DC2626" strokeWidth="1.6" strokeLinecap="round" />
+        {/* Crisp GO TO JAIL ribbon */}
+        <rect x="14" y="75" width="68" height="13" rx="4" fill="#DC2626" stroke="#FFFFFF" strokeWidth="1.4" />
+        <text x="48" y="84" textAnchor="middle" fontSize="8.2" fontWeight="900" fill="#FFFFFF" letterSpacing="0.5">
+          GO TO JAIL
+        </text>
       </svg>
     );
   }

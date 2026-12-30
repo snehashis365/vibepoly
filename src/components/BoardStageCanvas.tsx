@@ -13,6 +13,7 @@ interface BoardStageCanvasProps {
   titleOrbit: boolean;
   onSelectSpace: (spaceIndex: number) => void;
   onWebGLContextLost: () => void;
+  onMovementComplete?: () => void;
 }
 
 export function BoardStageCanvas({
@@ -26,13 +27,14 @@ export function BoardStageCanvas({
   titleOrbit,
   onSelectSpace,
   onWebGLContextLost,
+  onMovementComplete,
 }: BoardStageCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<VibePolyStage | null>(null);
-  const callbacksRef = useRef({ onSelectSpace, onWebGLContextLost });
+  const callbacksRef = useRef({ onSelectSpace, onWebGLContextLost, onMovementComplete });
   const lastEventVersionRef = useRef(0);
 
-  callbacksRef.current = { onSelectSpace, onWebGLContextLost };
+  callbacksRef.current = { onSelectSpace, onWebGLContextLost, onMovementComplete };
 
   // Mount Three.js renderer ONCE; never tear down on React state updates
   useEffect(() => {
@@ -41,10 +43,14 @@ export function BoardStageCanvas({
     const stage = new VibePolyStage(el, graphicsTier, {
       onSelectSpace: (idx) => callbacksRef.current.onSelectSpace(idx),
       onWebGLContextLost: () => callbacksRef.current.onWebGLContextLost(),
+      onMovementComplete: () => callbacksRef.current.onMovementComplete?.(),
     });
     stageRef.current = stage;
     stage.setTitleOrbit(titleOrbit);
     stage.syncState(gameState, [], debtHighlightIndices);
+    if (!titleOrbit && cameraPreset !== 'overview') {
+      stage.setCameraPreset(cameraPreset, true);
+    }
 
     return () => {
       stage.dispose();

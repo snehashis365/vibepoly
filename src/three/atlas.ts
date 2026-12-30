@@ -100,77 +100,224 @@ function drawPaydayCornerArt(ctx: CanvasRenderingContext2D, cx: number, cy: numb
 }
 
 function drawJailCornerArt(ctx: CanvasRenderingContext2D, ix: number, iy: number, iw: number, ih: number) {
-  // Warm amber Just Visiting background
+  // Warm amber Just Visiting walkway
   ctx.fillStyle = '#FEF3C7';
   ctx.fillRect(ix + 5, iy + 5, iw - 10, ih - 10);
 
-  // Dark slate Jail Cell in upper-right quadrant
+  // Subtle dashed amber walkway markings
+  ctx.save();
+  ctx.strokeStyle = 'rgba(180, 83, 9, 0.28)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([7, 6]);
+  ctx.beginPath();
+  ctx.moveTo(ix + iw * 0.14, iy + ih * 0.08);
+  ctx.lineTo(ix + iw * 0.14, iy + ih * 0.84);
+  ctx.lineTo(ix + iw * 0.9, iy + ih * 0.84);
+  ctx.stroke();
+  ctx.restore();
+
+  // Dark stone brick Jail Cell in upper-right quadrant
   const cellX = ix + iw * 0.24;
-  const cellY = iy + ih * 0.06;
-  const cellW = iw * 0.7;
-  const cellH = ih * 0.62;
+  const cellY = iy + ih * 0.08;
+  const cellW = iw * 0.67;
+  const cellH = ih * 0.6;
   drawRoundedRect(ctx, cellX, cellY, cellW, cellH, 10);
-  ctx.fillStyle = '#475569';
+  const bgGrad = ctx.createLinearGradient(cellX, cellY, cellX, cellY + cellH);
+  bgGrad.addColorStop(0, '#0F172A');
+  bgGrad.addColorStop(1, '#334155');
+  ctx.fillStyle = bgGrad;
+  ctx.fill();
+
+  // Staggered stone brick lines inside cell
+  ctx.save();
+  drawRoundedRect(ctx, cellX + 2, cellY + 2, cellW - 4, cellH - 4, 8);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+  ctx.lineWidth = 2;
+  const brickRows = 4;
+  for (let r = 1; r < brickRows; r++) {
+    const by = cellY + (cellH * r) / brickRows;
+    ctx.beginPath();
+    ctx.moveTo(cellX, by);
+    ctx.lineTo(cellX + cellW, by);
+    ctx.stroke();
+    const offset = r % 2 === 0 ? 0 : cellW / 6;
+    for (let c = 1; c < 3; c++) {
+      const bx = cellX + (cellW * c) / 3 + offset * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(bx, by - cellH / brickRows);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    }
+  }
+  // Overhead spotlight cone
+  const spot = ctx.createRadialGradient(
+    cellX + cellW * 0.5,
+    cellY + cellH * 0.25,
+    cellW * 0.05,
+    cellX + cellW * 0.5,
+    cellY + cellH * 0.35,
+    cellW * 0.55
+  );
+  spot.addColorStop(0, 'rgba(254, 240, 138, 0.3)');
+  spot.addColorStop(1, 'rgba(254, 240, 138, 0)');
+  ctx.fillStyle = spot;
+  ctx.fillRect(cellX, cellY, cellW, cellH);
+
+  // Cheeky striped prisoner inside cell
+  const px = cellX + cellW * 0.5;
+  const py = cellY + cellH * 0.45;
+  const hr = cellW * 0.19;
+  // Striped torso
+  ctx.fillStyle = '#F8FAFC';
+  ctx.beginPath();
+  ctx.arc(px, cellY + cellH * 0.94, cellW * 0.28, Math.PI, 0);
   ctx.fill();
   ctx.strokeStyle = '#0F172A';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 3;
   ctx.stroke();
+  ctx.fillStyle = '#1E293B';
+  ctx.fillRect(px - cellW * 0.23, cellY + cellH * 0.72, cellW * 0.46, 7);
+  ctx.fillRect(px - cellW * 0.25, cellY + cellH * 0.84, cellW * 0.5, 7);
 
-  // Cheeky cartoon prisoner peeking between bars
-  const px = cellX + cellW * 0.5;
-  const py = cellY + cellH * 0.42;
+  // Head + striped cap
   ctx.beginPath();
-  ctx.arc(px, py, cellW * 0.19, 0, Math.PI * 2);
+  ctx.arc(px, py, hr, 0, Math.PI * 2);
   ctx.fillStyle = '#FCD34D';
   ctx.fill();
   ctx.strokeStyle = '#0F172A';
   ctx.lineWidth = 3;
   ctx.stroke();
+  // Prisoner cap
+  ctx.fillStyle = '#1E293B';
+  ctx.beginPath();
+  ctx.arc(px, py - hr * 0.15, hr * 1.03, Math.PI * 1.08, Math.PI * 1.92);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(px - hr * 0.85, py - hr * 0.58, hr * 1.7, hr * 0.22);
+
+  // Expressive eyes, furrowed brows & cheeky grin
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 2.8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(px - hr * 0.58, py - hr * 0.2);
+  ctx.lineTo(px - hr * 0.16, py - hr * 0.08);
+  ctx.moveTo(px + hr * 0.58, py - hr * 0.2);
+  ctx.lineTo(px + hr * 0.16, py - hr * 0.08);
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(px - hr * 0.36, py + hr * 0.08, hr * 0.22, 0, Math.PI * 2);
+  ctx.arc(px + hr * 0.36, py + hr * 0.08, hr * 0.22, 0, Math.PI * 2);
+  ctx.fill();
   ctx.fillStyle = '#0F172A';
   ctx.beginPath();
-  ctx.arc(px - cellW * 0.07, py - cellH * 0.03, 3.5, 0, Math.PI * 2);
-  ctx.arc(px + cellW * 0.07, py - cellH * 0.03, 3.5, 0, Math.PI * 2);
+  ctx.arc(px - hr * 0.3, py + hr * 0.09, hr * 0.11, 0, Math.PI * 2);
+  ctx.arc(px + hr * 0.42, py + hr * 0.09, hr * 0.11, 0, Math.PI * 2);
   ctx.fill();
 
-  // Iron bars
-  ctx.strokeStyle = '#E2E8F0';
-  ctx.lineWidth = 6;
-  for (let i = 1; i <= 4; i++) {
-    const bx = cellX + (cellW * i) / 5;
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.arc(px, py + hr * 0.32, hr * 0.38, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+  ctx.restore();
+
+  // Cell outer frame
+  drawRoundedRect(ctx, cellX, cellY, cellW, cellH, 10);
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 4.5;
+  ctx.stroke();
+
+  // Thick metallic chrome steel bars with specular gradient
+  const barW = Math.max(7, cellW * 0.058);
+  for (let i = 1; i <= 5; i++) {
+    const bx = cellX + (cellW * i) / 6;
+    const barGrad = ctx.createLinearGradient(bx - barW / 2, 0, bx + barW / 2, 0);
+    barGrad.addColorStop(0, '#475569');
+    barGrad.addColorStop(0.42, '#F1F5F9');
+    barGrad.addColorStop(1, '#334155');
+    ctx.fillStyle = barGrad;
+    ctx.fillRect(bx - barW / 2, cellY + 2, barW, cellH - 4);
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 1.8;
+    ctx.strokeRect(bx - barW / 2, cellY + 2, barW, cellH - 4);
+  }
+
+  // Horizontal bolted steel crossbeam
+  ctx.fillStyle = '#94A3B8';
+  ctx.fillRect(cellX + 2, cellY + cellH * 0.27, cellW - 4, 9);
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(cellX + 2, cellY + cellH * 0.27, cellW - 4, 9);
+  ctx.fillStyle = '#0F172A';
+  ctx.beginPath();
+  ctx.arc(cellX + 12, cellY + cellH * 0.27 + 4.5, 2.2, 0, Math.PI * 2);
+  ctx.arc(cellX + cellW - 12, cellY + cellH * 0.27 + 4.5, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Prisoner stubby hands gripping two bars
+  for (const hx of [cellX + (cellW * 2) / 6, cellX + (cellW * 4) / 6]) {
     ctx.beginPath();
-    ctx.moveTo(bx, cellY + 4);
-    ctx.lineTo(bx, cellY + cellH - 4);
+    ctx.arc(hx, cellY + cellH * 0.56, barW * 0.85, 0, Math.PI * 2);
+    ctx.fillStyle = '#FCD34D';
+    ctx.fill();
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2.2;
     ctx.stroke();
   }
-  ctx.fillStyle = '#94A3B8';
-  ctx.fillRect(cellX + 2, cellY + cellH * 0.48, cellW - 4, 8);
 
-  // Bold IN JAIL label inside red ribbon on bars
-  drawRoundedRect(ctx, cellX + cellW * 0.14, cellY + cellH * 0.68, cellW * 0.72, cellH * 0.24, 6);
+  // Brass padlock hanging on right side
+  const lockX = cellX + cellW * 0.78;
+  const lockY = cellY + cellH * 0.66;
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(lockX + 10, lockY, 8, Math.PI, 0);
+  ctx.stroke();
+  drawRoundedRect(ctx, lockX, lockY, 20, 18, 4);
+  ctx.fillStyle = '#F59E0B';
+  ctx.fill();
+  ctx.strokeStyle = '#78350F';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  ctx.fillStyle = '#451A03';
+  ctx.beginPath();
+  ctx.arc(lockX + 10, lockY + 8, 2.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bold IN JAIL crimson ribbon inside cell
+  drawRoundedRect(ctx, cellX + cellW * 0.08, cellY + cellH * 0.69, cellW * 0.65, cellH * 0.23, 6);
   ctx.fillStyle = '#DC2626';
   ctx.fill();
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2;
+  ctx.stroke();
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `900 ${Math.round(ih * 0.092)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `900 ${Math.round(ih * 0.084)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('IN JAIL', cellX + cellW / 2, cellY + cellH * 0.8);
+  ctx.fillText('IN JAIL', cellX + cellW * 0.405, cellY + cellH * 0.805, cellW * 0.56);
 
   // Just Visiting side label (vertical on left) + bottom label
   ctx.save();
   ctx.translate(ix + iw * 0.13, iy + ih * 0.39);
   ctx.rotate(-Math.PI / 2);
   ctx.fillStyle = '#92400E';
-  ctx.font = `800 ${Math.round(ih * 0.068)}px "JetBrains Mono", monospace`;
+  ctx.font = `900 ${Math.round(ih * 0.064)}px "JetBrains Mono", monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('JUST', 0, 0);
   ctx.restore();
 
   ctx.fillStyle = '#92400E';
-  ctx.font = `900 ${Math.round(ih * 0.088)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `900 ${Math.round(ih * 0.08)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('JUST VISITING', ix + iw * 0.54, iy + ih * 0.84, iw * 0.84);
+  ctx.fillText('JUST VISITING', ix + iw * 0.55, iy + ih * 0.84, iw * 0.78);
 }
 
 function drawCasinoCornerArt(ctx: CanvasRenderingContext2D, ix: number, iy: number, iw: number, ih: number) {
@@ -246,23 +393,126 @@ function drawCasinoCornerArt(ctx: CanvasRenderingContext2D, ix: number, iy: numb
 }
 
 function drawGoToJailCornerArt(ctx: CanvasRenderingContext2D, ix: number, iy: number, iw: number, ih: number) {
-  ctx.fillStyle = '#DBEAFE';
+  // Flashing red/blue police siren backdrop
+  ctx.fillStyle = '#EFF6FF';
   ctx.fillRect(ix + 5, iy + 5, iw - 10, ih - 10);
 
-  const cx = ix + iw / 2;
-  const cy = iy + ih * 0.38;
-  const r = Math.min(iw, ih) * 0.22;
+  const sirenRed = ctx.createRadialGradient(ix + iw * 0.18, iy + ih * 0.2, 4, ix + iw * 0.18, iy + ih * 0.2, iw * 0.58);
+  sirenRed.addColorStop(0, 'rgba(239, 68, 68, 0.38)');
+  sirenRed.addColorStop(1, 'rgba(239, 68, 68, 0)');
+  ctx.fillStyle = sirenRed;
+  ctx.fillRect(ix + 5, iy + 5, iw - 10, ih - 10);
 
-  // Shoulders
+  const sirenBlue = ctx.createRadialGradient(ix + iw * 0.82, iy + ih * 0.2, 4, ix + iw * 0.82, iy + ih * 0.2, iw * 0.58);
+  sirenBlue.addColorStop(0, 'rgba(37, 99, 235, 0.35)');
+  sirenBlue.addColorStop(1, 'rgba(37, 99, 235, 0)');
+  ctx.fillStyle = sirenBlue;
+  ctx.fillRect(ix + 5, iy + 5, iw - 10, ih - 10);
+
+  // Siren light dots
+  ctx.beginPath();
+  ctx.arc(ix + iw * 0.17, iy + ih * 0.16, iw * 0.055, 0, Math.PI * 2);
+  ctx.fillStyle = '#EF4444';
+  ctx.fill();
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(ix + iw * 0.83, iy + ih * 0.16, iw * 0.055, 0, Math.PI * 2);
+  ctx.fillStyle = '#2563EB';
+  ctx.fill();
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  const cx = ix + iw / 2;
+  const cy = iy + ih * 0.39;
+  const r = Math.min(iw, ih) * 0.195;
+
+  // Dangling silver handcuffs on left
+  ctx.save();
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(cx - r * 1.48, cy + r * 0.65, r * 0.27, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx - r * 1.72, cy + r * 1.12, r * 0.23, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Uniform shoulders
   ctx.fillStyle = '#1E3A8A';
   ctx.beginPath();
-  ctx.arc(cx, cy + r * 1.45, r * 1.15, Math.PI, 0);
+  ctx.arc(cx, cy + r * 1.48, r * 1.32, Math.PI, 0);
+  ctx.closePath();
   ctx.fill();
   ctx.strokeStyle = '#0F172A';
   ctx.lineWidth = 3.5;
   ctx.stroke();
 
-  // Head
+  // Gold shoulder epaulets
+  drawRoundedRect(ctx, cx - r * 1.16, cy + r * 0.86, r * 0.48, r * 0.18, 4);
+  ctx.fillStyle = '#FACC15';
+  ctx.fill();
+  ctx.strokeStyle = '#854D0E';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  drawRoundedRect(ctx, cx + r * 0.68, cy + r * 0.86, r * 0.48, r * 0.18, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  // White collar & crimson tie
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.32, cy + r * 0.72);
+  ctx.lineTo(cx, cy + r * 1.05);
+  ctx.lineTo(cx + r * 0.32, cy + r * 0.72);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#DC2626';
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.12, cy + r * 0.94);
+  ctx.lineTo(cx + r * 0.12, cy + r * 0.94);
+  ctx.lineTo(cx + r * 0.18, cy + r * 1.42);
+  ctx.lineTo(cx, cy + r * 1.54);
+  ctx.lineTo(cx - r * 0.18, cy + r * 1.42);
+  ctx.closePath();
+  ctx.fill();
+
+  // Brass star badge
+  ctx.beginPath();
+  const bx = cx - r * 0.56;
+  const by = cy + r * 1.24;
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 === 0 ? r * 0.22 : r * 0.1;
+    const ang = (i * Math.PI) / 5 - Math.PI / 2;
+    const px = bx + Math.cos(ang) * rad;
+    const py = by + Math.sin(ang) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#FACC15';
+  ctx.fill();
+  ctx.strokeStyle = '#854D0E';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Ears + Head
+  ctx.fillStyle = '#FDBA74';
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.85, cy + r * 0.04, r * 0.2, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.85, cy + r * 0.04, r * 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
   ctx.beginPath();
   ctx.arc(cx, cy, r * 0.88, 0, Math.PI * 2);
   ctx.fillStyle = '#FDBA74';
@@ -271,56 +521,120 @@ function drawGoToJailCornerArt(ctx: CanvasRenderingContext2D, ix: number, iy: nu
   ctx.lineWidth = 3.5;
   ctx.stroke();
 
-  // Police peaked cap
-  ctx.fillStyle = '#1E40AF';
+  // Peaked police cap + gold band + glossy curved visor
+  ctx.fillStyle = '#1D4ED8';
   ctx.beginPath();
-  ctx.moveTo(cx - r * 0.95, cy - r * 0.45);
-  ctx.lineTo(cx, cy - r * 1.35);
-  ctx.lineTo(cx + r * 0.95, cy - r * 0.45);
+  ctx.moveTo(cx - r * 1.02, cy - r * 0.44);
+  ctx.quadraticCurveTo(cx, cy - r * 1.56, cx + r * 1.02, cy - r * 0.44);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
+  ctx.fillStyle = '#FACC15';
+  ctx.fillRect(cx - r * 0.96, cy - r * 0.62, r * 1.92, r * 0.2);
+  ctx.strokeStyle = '#854D0E';
+  ctx.lineWidth = 1.8;
+  ctx.strokeRect(cx - r * 0.96, cy - r * 0.62, r * 1.92, r * 0.2);
+  // Curved visor
   ctx.fillStyle = '#0F172A';
-  drawRoundedRect(ctx, cx - r * 1.0, cy - r * 0.56, r * 2.0, r * 0.28, 5);
-  ctx.fill();
   ctx.beginPath();
-  ctx.arc(cx, cy - r * 0.88, r * 0.22, 0, Math.PI * 2);
+  ctx.moveTo(cx - r * 1.02, cy - r * 0.44);
+  ctx.quadraticCurveTo(cx, cy - r * 0.14, cx + r * 1.02, cy - r * 0.44);
+  ctx.quadraticCurveTo(cx, cy - r * 0.3, cx - r * 1.02, cy - r * 0.44);
+  ctx.closePath();
+  ctx.fill();
+  // Cap crest
+  ctx.beginPath();
+  ctx.arc(cx, cy - r * 0.92, r * 0.24, 0, Math.PI * 2);
   ctx.fillStyle = '#FACC15';
   ctx.fill();
-
-  // Eyes & cartoon handlebar mustache
-  ctx.fillStyle = '#0F172A';
-  ctx.beginPath();
-  ctx.arc(cx - r * 0.28, cy + r * 0.02, r * 0.11, 0, Math.PI * 2);
-  ctx.arc(cx + r * 0.28, cy + r * 0.02, r * 0.11, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#451A03';
-  ctx.beginPath();
-  ctx.ellipse(cx - r * 0.24, cy + r * 0.34, r * 0.3, r * 0.14, -0.25, 0, Math.PI * 2);
-  ctx.ellipse(cx + r * 0.24, cy + r * 0.34, r * 0.3, r * 0.14, 0.25, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Whistle & badge
-  ctx.beginPath();
-  ctx.arc(cx + r * 0.9, cy + r * 0.55, r * 0.24, 0, Math.PI * 2);
-  ctx.fillStyle = '#E2E8F0';
-  ctx.fill();
-  ctx.strokeStyle = '#0F172A';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = '#854D0E';
+  ctx.lineWidth = 1.8;
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(cx - r * 0.5, cy + r * 1.0, r * 0.18, 0, Math.PI * 2);
-  ctx.fillStyle = '#FACC15';
+  ctx.arc(cx, cy - r * 0.92, r * 0.09, 0, Math.PI * 2);
+  ctx.fillStyle = '#1E3A8A';
   ctx.fill();
 
-  ctx.fillStyle = '#991B1B';
-  ctx.font = `900 ${Math.round(ih * 0.11)}px "Plus Jakarta Sans", sans-serif`;
+  // Stern brows & expressive eyes + rosy cheeks
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.56, cy - r * 0.14);
+  ctx.lineTo(cx - r * 0.14, cy - r * 0.02);
+  ctx.moveTo(cx + r * 0.56, cy - r * 0.14);
+  ctx.lineTo(cx + r * 0.14, cy - r * 0.02);
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.32, cy + r * 0.1, r * 0.18, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.32, cy + r * 0.1, r * 0.18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0F172A';
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.3, cy + r * 0.1, r * 0.1, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.34, cy + r * 0.1, r * 0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(248, 113, 113, 0.45)';
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.55, cy + r * 0.34, r * 0.14, 0, Math.PI * 2);
+  ctx.arc(cx + r * 0.55, cy + r * 0.34, r * 0.14, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Iconic curled handlebar mustache
+  ctx.fillStyle = '#29150A';
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.78, cy + r * 0.36);
+  ctx.quadraticCurveTo(cx - r * 0.38, cy + r * 0.16, cx, cy + r * 0.38);
+  ctx.quadraticCurveTo(cx + r * 0.38, cy + r * 0.16, cx + r * 0.78, cy + r * 0.36);
+  ctx.quadraticCurveTo(cx + r * 0.86, cy + r * 0.62, cx + r * 0.52, cy + r * 0.62);
+  ctx.quadraticCurveTo(cx + r * 0.25, cy + r * 0.6, cx, cy + r * 0.46);
+  ctx.quadraticCurveTo(cx - r * 0.25, cy + r * 0.6, cx - r * 0.52, cy + r * 0.62);
+  ctx.quadraticCurveTo(cx - r * 0.86, cy + r * 0.62, cx - r * 0.78, cy + r * 0.36);
+  ctx.fill();
+
+  // White-gloved hand & shiny whistle with comic tweet waves
+  ctx.beginPath();
+  ctx.arc(cx + r * 1.18, cy + r * 0.74, r * 0.28, 0, Math.PI * 2);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fill();
+  ctx.strokeStyle = '#0F172A';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx + r * 1.46, cy + r * 0.42, r * 0.24, 0, Math.PI * 2);
+  ctx.fillStyle = '#E2E8F0';
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#CBD5E1';
+  ctx.fillRect(cx + r * 1.0, cy + r * 0.28, r * 0.35, r * 0.18);
+  ctx.strokeRect(cx + r * 1.0, cy + r * 0.28, r * 0.35, r * 0.18);
+
+  ctx.strokeStyle = '#DC2626';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx + r * 1.62, cy + r * 0.26, r * 0.35, -0.7, 0.5);
+  ctx.stroke();
+
+  // Bold GO TO JAIL crimson banner ribbon
+  drawRoundedRect(ctx, ix + iw * 0.1, iy + ih * 0.71, iw * 0.8, ih * 0.15, 7);
+  ctx.fillStyle = '#DC2626';
+  ctx.fill();
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `900 ${Math.round(ih * 0.092)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('GO TO JAIL', cx, iy + ih * 0.78);
+  ctx.fillText('GO TO JAIL', cx, iy + ih * 0.788, iw * 0.72);
+
   ctx.fillStyle = '#1E3A8A';
-  ctx.font = `800 ${Math.round(ih * 0.062)}px "JetBrains Mono", monospace`;
-  ctx.fillText('BUSTED! MOVE #10', cx, iy + ih * 0.89);
+  ctx.font = `800 ${Math.round(ih * 0.056)}px "JetBrains Mono", monospace`;
+  ctx.fillText('BUSTED · #10', cx, iy + ih * 0.91, iw * 0.76);
 }
 
 function drawSpecialSmallTileArt(
@@ -472,11 +786,12 @@ function drawSpaceCell(
   w: number,
   h: number
 ) {
-  const pad = 4;
+  const pad = 8;
   const ix = x + pad;
   const iy = y + pad;
   const iw = w - pad * 2;
   const ih = h - pad * 2;
+  const maxTextW = iw * 0.8;
 
   // Pure crisp white cardstock base so jewel-tone strips & logos pop sharply
   ctx.fillStyle = '#FFFFFF';
@@ -499,15 +814,15 @@ function drawSpaceCell(
       ctx.fillRect(ix + 4, iy + 4, iw - 8, ih - 8);
       const cx = x + w / 2;
       const cy = y + h * 0.4;
-      drawPaydayCornerArt(ctx, cx, cy, Math.min(iw, ih) * 0.27);
+      drawPaydayCornerArt(ctx, cx, cy, Math.min(iw, ih) * 0.25);
       ctx.fillStyle = '#14532D';
-      ctx.font = `900 ${Math.round(h * 0.125)}px "Plus Jakarta Sans", sans-serif`;
+      ctx.font = `900 ${Math.round(h * 0.118)}px "Plus Jakarta Sans", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('PAYDAY', cx, y + h * 0.77);
+      ctx.fillText('PAYDAY', cx, y + h * 0.76, maxTextW);
       ctx.fillStyle = '#15803D';
-      ctx.font = `800 ${Math.round(h * 0.072)}px "JetBrains Mono", monospace`;
-      ctx.fillText('COLLECT ₹20K', cx, y + h * 0.88, iw * 0.86);
+      ctx.font = `800 ${Math.round(h * 0.068)}px "JetBrains Mono", monospace`;
+      ctx.fillText('COLLECT ₹2,000', cx, y + h * 0.87, maxTextW);
       return;
     }
     if (space.kind === 'audit') {
@@ -525,23 +840,23 @@ function drawSpaceCell(
   }
 
   // Colored header strip at top of tile (oriented inward toward board center)
-  const barH = Math.round(ih * 0.25);
+  const barH = Math.round(ih * 0.22);
   if (space.kind === 'property') {
     ctx.fillStyle = space.color;
-    ctx.fillRect(ix + 2, iy + 2, iw - 4, barH);
+    ctx.fillRect(ix + 3, iy + 3, iw - 6, barH);
     ctx.fillStyle = 'rgba(0,0,0,0.08)';
-    ctx.fillRect(ix + 2, iy + barH, iw - 4, 2);
+    ctx.fillRect(ix + 3, iy + barH + 1, iw - 6, 2);
   } else if (space.kind === 'payment' || space.kind === 'courier') {
     ctx.fillStyle = space.color;
-    ctx.fillRect(ix + 2, iy + 2, iw - 4, Math.round(barH * 0.56));
+    ctx.fillRect(ix + 3, iy + 3, iw - 6, Math.round(barH * 0.56));
   } else if (space.kind === 'market_news' || space.kind === 'bank_statement' || space.kind === 'tax') {
     ctx.fillStyle = space.color;
-    ctx.fillRect(ix + 2, iy + 2, iw - 4, Math.round(barH * 0.48));
+    ctx.fillRect(ix + 3, iy + 3, iw - 6, Math.round(barH * 0.48));
   }
 
   const cx = x + w / 2;
-  const badgeY = iy + ih * 0.46;
-  const logoSize = Math.min(iw * 0.72, ih * 0.34);
+  const badgeY = iy + ih * 0.44;
+  const logoSize = Math.min(iw * 0.58, ih * 0.29);
   const logoMeta = BRAND_LOGO_URLS[space.index];
   const logoImg = getCachedBrandLogoImage(space.index);
   let drewLogo = false;
@@ -552,8 +867,8 @@ function drawSpaceCell(
   } else if (logoImg && logoMeta) {
     try {
       const isWhiteBg = !logoMeta.bg || logoMeta.bg.toUpperCase() === '#FFFFFF';
-      const boxW = Math.min(iw * 0.94, logoSize * 1.56);
-      const boxH = logoSize * 1.02;
+      const boxW = Math.min(iw * 0.78, logoSize * 1.44);
+      const boxH = logoSize * 0.94;
       const r = Math.min(boxW, boxH) * (logoMeta.radius ?? 0.18);
       ctx.save();
       if (!isWhiteBg) {
@@ -565,7 +880,7 @@ function drawSpaceCell(
         ctx.stroke();
       }
 
-      const padFrac = isWhiteBg ? Math.min(logoMeta.pad ?? 0.04, 0.04) : (logoMeta.pad ?? 0.1);
+      const padFrac = isWhiteBg ? Math.min(logoMeta.pad ?? 0.06, 0.06) : Math.max(logoMeta.pad ?? 0.1, 0.1);
       const availW = boxW * (1 - padFrac * 2);
       const availH = boxH * (1 - padFrac * 2);
       const natW = logoImg.naturalWidth || logoImg.width || 100;
@@ -589,7 +904,7 @@ function drawSpaceCell(
     drewLogo = drawBrandEmblemOnCanvas(ctx, space.index, cx, badgeY, logoSize);
   }
   if (!drewLogo) {
-    const badgeR = Math.min(iw, ih) * 0.145;
+    const badgeR = Math.min(iw, ih) * 0.13;
     ctx.fillStyle = `${space.color}24`;
     drawRoundedRect(ctx, cx - badgeR * 1.15, badgeY - badgeR * 0.85, badgeR * 2.3, badgeR * 1.7, 10);
     ctx.fill();
@@ -598,43 +913,43 @@ function drawSpaceCell(
     ctx.stroke();
 
     ctx.fillStyle = space.color;
-    ctx.font = `800 ${Math.round(ih * 0.12)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.font = `800 ${Math.round(ih * 0.11)}px "Plus Jakarta Sans", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(space.monogram, cx, badgeY + 1);
+    ctx.fillText(space.monogram, cx, badgeY + 1, maxTextW);
   }
 
-  // Brand name (wrapped cleanly if > 10 chars)
+  // Brand name (wrapped cleanly & constrained inside tile padding)
   ctx.fillStyle = '#0F1319';
-  const nameFont = space.shortName.length > 10 ? ih * 0.095 : ih * 0.112;
+  const nameFont = space.shortName.length > 10 ? ih * 0.088 : ih * 0.102;
   ctx.font = `800 ${Math.round(nameFont)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   const words = space.shortName.split(' ');
   if (words.length >= 2 && space.shortName.length > 9) {
-    ctx.fillText(words[0], cx, iy + ih * 0.675);
-    ctx.fillText(words.slice(1).join(' '), cx, iy + ih * 0.768);
+    ctx.fillText(words[0], cx, iy + ih * 0.655, maxTextW);
+    ctx.fillText(words.slice(1).join(' '), cx, iy + ih * 0.742, maxTextW);
   } else {
-    ctx.fillText(space.shortName, cx, iy + ih * 0.71);
+    ctx.fillText(space.shortName, cx, iy + ih * 0.688, maxTextW);
   }
 
   // Price / fee footer in compact ₹
   ctx.textBaseline = 'middle';
   if (space.price > 0) {
     ctx.fillStyle = '#1F2530';
-    ctx.font = `800 ${Math.round(ih * 0.108)}px "JetBrains Mono", monospace`;
-    ctx.fillText(formatCompactINR(space.price), cx, iy + ih * 0.89);
+    ctx.font = `800 ${Math.round(ih * 0.098)}px "JetBrains Mono", monospace`;
+    ctx.fillText(formatCompactINR(space.price), cx, iy + ih * 0.855, maxTextW);
   } else if (space.taxAmount) {
     ctx.fillStyle = '#991B1B';
-    ctx.font = `800 ${Math.round(ih * 0.096)}px "JetBrains Mono", monospace`;
-    ctx.fillText(`PAY ${formatCompactINR(space.taxAmount)}`, cx, iy + ih * 0.89);
+    ctx.font = `800 ${Math.round(ih * 0.088)}px "JetBrains Mono", monospace`;
+    ctx.fillText(`PAY ${formatCompactINR(space.taxAmount)}`, cx, iy + ih * 0.855, maxTextW);
   } else if (space.kind === 'market_news') {
     ctx.fillStyle = '#9A4D12';
-    ctx.font = `800 ${Math.round(ih * 0.08)}px "DM Sans", sans-serif`;
-    ctx.fillText('DRAW CARD', cx, iy + ih * 0.89);
+    ctx.font = `800 ${Math.round(ih * 0.072)}px "DM Sans", sans-serif`;
+    ctx.fillText('DRAW CARD', cx, iy + ih * 0.855, maxTextW);
   } else if (space.kind === 'bank_statement') {
     ctx.fillStyle = '#1D4ED8';
-    ctx.font = `800 ${Math.round(ih * 0.08)}px "DM Sans", sans-serif`;
-    ctx.fillText('OPEN SMS', cx, iy + ih * 0.89);
+    ctx.font = `800 ${Math.round(ih * 0.072)}px "DM Sans", sans-serif`;
+    ctx.fillText('OPEN SMS', cx, iy + ih * 0.855, maxTextW);
   }
 }
 
@@ -822,14 +1137,10 @@ export function buildCenterBoardTexture(size = 1024, anisotropy = 4): THREE.Canv
   ctx.stroke();
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `900 ${Math.round(size * 0.072)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.font = `900 ${Math.round(size * 0.074)}px "Plus Jakarta Sans", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('VIBEPOLY', 0, -size * 0.008);
-
-  ctx.fillStyle = '#FEF08A';
-  ctx.font = `800 ${Math.round(size * 0.018)}px "JetBrains Mono", monospace`;
-  ctx.fillText('INDIA EDITION · ₹', 0, size * 0.042);
+  ctx.fillText('VIBEPOLY', 0, size * 0.004);
   ctx.restore();
 
   const texture = new THREE.CanvasTexture(canvas);

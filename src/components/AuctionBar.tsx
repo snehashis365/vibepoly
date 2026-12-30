@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { formatMoney } from '../game/rules';
+import { formatMoney, getAuctionDurationSec } from '../game/rules';
 import type { GameState } from '../game/types';
 import { BrandLogo } from './BrandLogo';
 
@@ -42,16 +42,27 @@ export function AuctionBar({ state, actingPlayerId, onBid, onPass, onExpire }: A
   const bidderId = state.mode === 'local' ? selectedLocalBidder : actingPlayerId;
   const bidder = state.players.find((p) => p.id === bidderId);
 
-  const startBid = auction.startingBid ?? 1000;
-  const minBid = auction.highestBid > 0 ? auction.highestBid + 1000 : startBid;
+  const startBid = auction.startingBid ?? 100;
+  const minBid = auction.highestBid > 0 ? auction.highestBid + 100 : startBid;
   const quickBids =
     auction.highestBid > 0
-      ? [minBid, auction.highestBid + 5000, auction.highestBid + 10000]
-      : [startBid, startBid + 4000, startBid + 9000];
+      ? [minBid, auction.highestBid + 500, auction.highestBid + 1000]
+      : [startBid, startBid + 400, startBid + 900];
+
+  const totalDurationSec = getAuctionDurationSec(state);
+  const progressPct = Math.max(0, Math.min(100, ((auction.endsAt - now) / (totalDurationSec * 1000)) * 100));
 
   return (
-    <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(660px,94vw)] rounded-xl bg-[#151920]/96 border border-[#D4A14A]/70 shadow-2xl px-4 py-3 text-[#F2F4F7] pointer-events-auto">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#2D333D]">
+    <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(660px,94vw)] rounded-xl bg-[#151920]/96 border border-[#D4A14A]/70 shadow-2xl px-4 py-3 text-[#F2F4F7] pointer-events-auto overflow-hidden">
+      <div className="absolute top-0 left-0 right-0 h-1 bg-[#262B35]">
+        <div
+          className={`h-full transition-all duration-200 ${
+            secondsLeft <= 5 ? 'bg-[#EF4444]' : 'bg-[#D4A14A]'
+          }`}
+          style={{ width: `${progressPct}%` }}
+        />
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 pt-0.5 border-b border-[#2D333D]">
         <div className="flex items-center gap-2.5 min-w-0">
           <BrandLogo spaceIndex={space.index} size={26} />
           <div className="min-w-0">
@@ -59,7 +70,7 @@ export function AuctionBar({ state, actingPlayerId, onBid, onPass, onExpire }: A
               Live Auction: {space.name}
             </div>
             <div className="text-[10px] text-[#9DA5B4] font-mono tabular-nums">
-              List {formatMoney(space.price)} · Start {formatMoney(startBid)} ({state.houseRules.auctionStartPercent ?? 10}%)
+              List {formatMoney(space.price)} · Start {formatMoney(startBid)} ({state.houseRules.auctionStartPercent ?? 10}%) · {totalDurationSec}s limit
             </div>
           </div>
         </div>
@@ -67,7 +78,13 @@ export function AuctionBar({ state, actingPlayerId, onBid, onPass, onExpire }: A
           <span className="text-[#D4A14A] font-bold">
             High: {auction.highestBid > 0 ? `${formatMoney(auction.highestBid)} (${leader?.name})` : 'No bids'}
           </span>
-          <span className="px-2 py-0.5 rounded bg-[#262B35] text-[#F2F4F7] font-bold">
+          <span
+            className={`px-2 py-0.5 rounded font-bold ${
+              secondsLeft <= 5
+                ? 'bg-[#7F1D1D] text-[#FCA5A5]'
+                : 'bg-[#262B35] text-[#F2F4F7]'
+            }`}
+          >
             {secondsLeft}s
           </span>
         </div>

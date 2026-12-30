@@ -5,7 +5,9 @@ import {
   getActivePlayer,
   getGroupSpaces,
   getPlayerById,
+  isBotProxiedPlayer,
   summarizeTradeValue,
+  validateTradeOffer,
 } from './rules';
 import type { BotDifficulty, GameAction, GameState, PlayerState, TradeOffer } from './types';
 
@@ -19,14 +21,20 @@ export const BOT_NAME_POOL = [
   'Pulse Bot',
 ];
 
-function getDifficulty(player: PlayerState): BotDifficulty {
+function getDifficulty(state: GameState, player: PlayerState): BotDifficulty {
+  if (isBotProxiedPlayer(state, player)) return 'hard';
   return player.botDifficulty ?? 'medium';
 }
 
+function isBotControlled(state: GameState, player: PlayerState | null | undefined): boolean {
+  if (!player || player.bankrupt) return false;
+  return !!player.isBot || isBotProxiedPlayer(state, player);
+}
+
 function getReserveCash(diff: BotDifficulty): number {
-  if (diff === 'easy') return 26000;
-  if (diff === 'hard') return 11000;
-  return 18000;
+  if (diff === 'easy') return 2600;
+  if (diff === 'hard') return 1100;
+  return 1800;
 }
 
 /** Counts how many brands a player already owns in a space's color group or category. */
@@ -69,7 +77,7 @@ export function getBotAuctionMaxBid(
 ): number {
   const space = state.spaces[spaceIndex];
   if (!space || space.price <= 0) return 0;
-  const diff = getDifficulty(bot);
+  const diff = getDifficulty(state, bot);
   const { owned, total } = countOwnedInSet(state, bot.id, spaceIndex);
   const completesSet = owned === total - 1 && total >= 2;
   const blocks = blocksOpponentMonopoly(state, bot.id, spaceIndex);
@@ -85,8 +93,8 @@ export function getBotAuctionMaxBid(
   }
 
   const reserve = getReserveCash(diff);
-  const maxSpend = Math.max(0, bot.cash - (completesSet && diff === 'hard' ? 4000 : reserve));
-  const valCap = Math.round((space.price * mult) / 1000) * 1000;
+  const maxSpend = Math.max(0, bot.cash - (completesSet && diff === 'hard' ? 400 : reserve));
+  const valCap = Math.round((space.price * mult) / 100) * 100;
   return Math.min(maxSpend, valCap);
 }
 
@@ -100,7 +108,7 @@ export function decideBotAuctionAction(
 
   const bots = state.players.filter(
     (p) =>
-      p.isBot &&
+      isBotControlled(state, p) &&
       !p.bankrupt &&
       !auction.passedPlayerIds.includes(p.id) &&
       auction.highestBidderId !== p.id
@@ -108,19 +116,19 @@ export function decideBotAuctionAction(
   if (bots.length === 0) return null;
 
   const minNextBid =
-    auction.highestBid > 0 ? auction.highestBid + 1000 : auction.startingBid ?? 1000;
+    auction.highestBid > 0 ? auction.highestBid + 100 : auction.startingBid ?? 100;
 
   // Deterministic turn-by-turn pick so bots never collide
   const bot = bots[auction.bidCount % bots.length];
   const cap = getBotAuctionMaxBid(state, bot, auction.spaceIndex);
 
   if (cap >= minNextBid && bot.cash >= minNextBid) {
-    const step = getDifficulty(bot) === 'hard' && cap - minNextBid >= 6000 ? 2000 : 1000;
-    const bid = Math.min(cap, minNextBid + (auction.bidCount === 0 ? 0 : step - 1000));
+    const step = getDifficulty(state, bot) === 'hard' && cap - minNextBid >= 600 ? 200 : 100;
+    const bid = Math.min(cap, minNextBid + (auction.bidCount === 0 ? 0 : step - 100));
     return {
       type: 'PLACE_BID',
       playerId: bot.id,
-      amount: Math.max(minNextBid, Math.round(bid / 1000) * 1000),
+      amount: Math.max(minNextBid, Math.round(bid / 100) * 100),
       now,
     };
   }
@@ -134,21 +142,32 @@ export function decideBotTradeResponse(
   now: number
 ): GameAction | null {
   const bot = getPlayerById(state, trade.toPlayerId);
-  if (!bot || !bot.isBot || bot.bankrupt || trade.status !== 'pending') return null;
+  if (!bot || !isBotControlled(state, bot) || bot.bankrupt || trade.status !== 'pending') return null;
 
-  const diff = getDifficulty(bot);
+  // Respect trade value gap limit strictly
+  if (!validateTradeOffer(state, trade).ok) {
+    return {
+      type: 'RESPOND_TRADE',
+      playerId: bot.id,
+      tradeId: trade.id,
+      decision: 'decline',
+      now,
+    };
+  }
+
+  const diff = getDifficulty(state, bot);
   const summary = summarizeTradeValue(state, trade, 'recipient');
   let score = summary.netForRecipient;
 
   // Bonus for completing a color set, heavy penalty for handing a monopoly to an opponent
   if (summary.completesForRecipient.length > 0) {
-    score += diff === 'hard' ? 22000 : 14000;
+    score += diff === 'hard' ? 2200 : 1400;
   }
   if (summary.completesForSender.length > 0) {
-    score -= diff === 'hard' ? 32000 : diff === 'medium' ? 18000 : 6000;
+    score -= diff === 'hard' ? 3200 : diff === 'medium' ? 1800 : 600;
   }
 
-  const threshold = diff === 'easy' ? -6000 : diff === 'medium' ? 0 : 4000;
+  const threshold = diff === 'easy' ? -600 : diff === 'medium' ? 0 : 400;
   return {
     type: 'RESPOND_TRADE',
     playerId: bot.id,
@@ -164,8 +183,8 @@ export function decideBotTurnAction(
   now: number
 ): GameAction | 'ROLL' | null {
   const active = getActivePlayer(state);
-  if (!active || !active.isBot || active.bankrupt) return null;
-  const diff = getDifficulty(active);
+  if (!active || !isBotControlled(state, active) || active.bankrupt) return null;
+  const diff = getDifficulty(state, active);
 
   if (state.activeCard) {
     return { type: 'DISMISS_CARD', playerId: active.id };
@@ -173,7 +192,7 @@ export function decideBotTurnAction(
 
   // Interactive Casino mini-game
   if (state.pendingCasinoPlayerId === active.id) {
-    if (active.cash < 15000) {
+    if (active.cash < 1500) {
       return { type: 'SKIP_CASINO', playerId: active.id };
     }
     const seed = (state.turnNumber * 31 + active.cash) % 6;
@@ -182,7 +201,7 @@ export function decideBotTurnAction(
     for (let i = 0; i < pickCount; i++) {
       picks.push(((seed + i * 2) % 6) + 1);
     }
-    const rawBet = Math.min(10000, Math.max(2000, Math.round((active.cash * (diff === 'easy' ? 0.08 : 0.05)) / 1000) * 1000));
+    const rawBet = Math.min(1000, Math.max(200, Math.round((active.cash * (diff === 'easy' ? 0.08 : 0.05)) / 100) * 100));
     const rolledDie = Math.floor(Math.random() * 6) + 1;
     return {
       type: 'PLAY_CASINO',
@@ -194,8 +213,28 @@ export function decideBotTurnAction(
     };
   }
 
-  // Rolling phase: consider leaving Jail early
+  // Rolling phase: build upgrades before rolling, consider leaving Jail early
   if (state.phase === 'rolling') {
+    const buildReserve = diff === 'easy' ? 4200 : diff === 'medium' ? 2400 : 1200;
+    const candidates = state.spaces
+      .filter(
+        (s) =>
+          s.ownerId === active.id &&
+          canBuildOnSpace(state, active.id, s.index).ok &&
+          active.cash - s.buildCost >= buildReserve
+      )
+      .sort((a, b) => {
+        if (diff === 'hard') {
+          const aSweet = a.level < 3 ? 1 : 0;
+          const bSweet = b.level < 3 ? 1 : 0;
+          if (aSweet !== bSweet) return bSweet - aSweet;
+        }
+        return b.price - a.price;
+      });
+    if (candidates.length > 0 && !(diff === 'easy' && state.buildsThisTurn >= 1)) {
+      return { type: 'BUILD_UPGRADE', playerId: active.id, spaceIndex: candidates[0].index };
+    }
+
     if (active.inTaxAudit) {
       const hasMonopoly = state.spaces.some(
         (s) => s.ownerId === active.id && s.level > 0
@@ -206,12 +245,12 @@ export function decideBotTurnAction(
       const unownedCount = state.spaces.filter((s) => s.price > 0 && !s.ownerId).length;
       if (
         diff === 'hard' &&
-        active.cash >= 26000 &&
+        active.cash >= 2600 &&
         (unownedCount >= 6 || (hasMonopoly && active.auditTurns === 0))
       ) {
         return { type: 'PAY_AUDIT_FINE', playerId: active.id, now };
       }
-      if (diff === 'medium' && active.cash >= 40000 && unownedCount >= 10) {
+      if (diff === 'medium' && active.cash >= 4000 && unownedCount >= 10) {
         return { type: 'PAY_AUDIT_FINE', playerId: active.id, now };
       }
     }
@@ -255,10 +294,10 @@ export function decideBotTurnAction(
 
       const shouldBuy =
         completes ||
-        (blocks && diff !== 'easy' && active.cash >= space.price + 4000) ||
-        (diff === 'hard' && active.cash - space.price >= 6000) ||
+        (blocks && diff !== 'easy' && active.cash >= space.price + 400) ||
+        (diff === 'hard' && active.cash - space.price >= 600) ||
         (diff === 'medium' && comfortableBuy) ||
-        (diff === 'easy' && (active.cash - space.price >= 24000 || (state.turnNumber + space.index) % 3 !== 0));
+        (diff === 'easy' && (active.cash - space.price >= 2400 || (state.turnNumber + space.index) % 3 !== 0));
 
       if (shouldBuy) {
         return { type: 'BUY_PROPERTY', playerId: active.id, spaceIndex: space.index, now };
@@ -269,7 +308,7 @@ export function decideBotTurnAction(
 
   // Action phase: consider building upgrades before ending turn
   if (state.phase === 'action' && state.pendingBuySpaceIndex === null) {
-    const buildReserve = diff === 'easy' ? 42000 : diff === 'medium' ? 24000 : 12000;
+    const buildReserve = diff === 'easy' ? 4200 : diff === 'medium' ? 2400 : 1200;
     const candidates = state.spaces
       .filter(
         (s) =>

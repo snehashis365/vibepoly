@@ -1,26 +1,38 @@
-import { ArrowLeftRight, ChevronLeft, ChevronRight } from 'lucide-react';
-import { formatMoney, getActivePlayer } from '../game/rules';
-import type { GameState } from '../game/types';
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Clock, Pencil, Trash2 } from 'lucide-react';
+import { formatMoney, getActivePlayer, getDisconnectPolicy } from '../game/rules';
+import type { DisconnectPolicy, GameState, TradeOffer } from '../game/types';
 
 interface RosterTradeDrawerProps {
   state: GameState;
   selfPlayerId: string | null;
+  isHost?: boolean;
   open: boolean;
   onToggleOpen: () => void;
   onOpenTrade: (opponentId: string) => void;
+  onProposeDisconnectPolicy?: (targetPlayerId: string, policy: DisconnectPolicy) => void;
+  onEditQueuedTrade?: (trade: TradeOffer) => void;
+  onCancelQueuedTrade?: (tradeId: string) => void;
 }
 
 export function RosterTradeDrawer({
   state,
   selfPlayerId,
+  isHost = false,
   open,
   onToggleOpen,
   onOpenTrade,
+  onProposeDisconnectPolicy,
+  onEditQueuedTrade,
+  onCancelQueuedTrade,
 }: RosterTradeDrawerProps) {
   const active = getActivePlayer(state);
+  const viewerId = state.mode === 'local' ? active?.id ?? null : selfPlayerId;
   const pendingIncoming = state.pendingTrades.filter(
-    (t) => t.status === 'pending' && t.toPlayerId === (state.mode === 'local' ? active?.id : selfPlayerId)
+    (t) => t.status === 'pending' && t.toPlayerId === viewerId
   ).length;
+  const queuedMine = state.pendingTrades.filter(
+    (t) => t.status === 'queued' && t.fromPlayerId === viewerId
+  );
 
   if (!open) {
     return (
@@ -70,77 +82,153 @@ export function RosterTradeDrawer({
             state.phase !== 'lobby' &&
             state.phase !== 'game_over';
 
+          const isOffline =
+            state.mode === 'p2p' &&
+            !p.isBot &&
+            !p.bankrupt &&
+            p.connectionStatus !== 'connected';
+          const policy = getDisconnectPolicy(state, p.id);
+
           return (
             <div
               key={p.id}
-              className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border transition-colors ${
+              className={`px-2.5 py-2 rounded-lg border transition-colors space-y-1.5 ${
                 isTurn
                   ? 'bg-[#222833] border-[#D4A14A]/80'
                   : 'bg-[#1D222C] border-[#2D333D]'
               } ${p.bankrupt ? 'opacity-45 line-through' : ''}`}
             >
-              <div className="flex items-center gap-2 min-w-0">
-                {p.avatarDataUrl ? (
-                  <img
-                    src={p.avatarDataUrl}
-                    alt={p.name}
-                    className="w-7 h-7 rounded-full object-cover border shrink-0"
-                    style={{ borderColor: p.accentColor }}
-                  />
-                ) : (
-                  <div
-                    className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-[#16191F] shrink-0"
-                    style={{ backgroundColor: p.accentColor }}
-                  >
-                    {p.name.slice(0, 1).toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-semibold truncate">{p.name}</span>
-                    {p.isBot && (
-                      <span className="text-[9px] font-mono uppercase px-1 rounded bg-[#2A3242] text-[#93C5FD] shrink-0">
-                        {p.botDifficulty ?? 'med'}
-                      </span>
-                    )}
-                    {state.mode === 'p2p' && !p.isBot && (
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{
-                          backgroundColor:
-                            p.connectionStatus === 'connected'
-                              ? '#10B981'
-                              : p.connectionStatus === 'reconnecting'
-                                ? '#F59E0B'
-                                : '#6B7280',
-                        }}
-                        title={`Connection: ${p.connectionStatus}`}
-                      />
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums text-[#9DA5B4]">
-                    <span className="text-[#F2F4F7] font-semibold">{formatMoney(p.cash)}</span>
-                    {p.inTaxAudit && <span className="text-[#FCA5A5]">· Jail</span>}
-                    {isTurn && <span className="text-[#D4A14A]">· Turn</span>}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  {p.avatarDataUrl ? (
+                    <img
+                      src={p.avatarDataUrl}
+                      alt={p.name}
+                      className="w-7 h-7 rounded-full object-cover border shrink-0"
+                      style={{ borderColor: p.accentColor }}
+                    />
+                  ) : (
+                    <div
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-[#16191F] shrink-0"
+                      style={{ backgroundColor: p.accentColor }}
+                    >
+                      {p.name.slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-semibold truncate">{p.name}</span>
+                      {p.isBot && (
+                        <span className="text-[9px] font-mono uppercase px-1 rounded bg-[#2A3242] text-[#93C5FD] shrink-0">
+                          {p.botDifficulty ?? 'med'}
+                        </span>
+                      )}
+                      {state.mode === 'p2p' && !p.isBot && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{
+                            backgroundColor:
+                              p.connectionStatus === 'connected'
+                                ? '#10B981'
+                                : p.connectionStatus === 'reconnecting'
+                                  ? '#F59E0B'
+                                  : '#6B7280',
+                          }}
+                          title={`Connection: ${p.connectionStatus}`}
+                        />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums text-[#9DA5B4]">
+                      <span className="text-[#F2F4F7] font-semibold">{formatMoney(p.cash)}</span>
+                      {p.inTaxAudit && <span className="text-[#FCA5A5]">· Jail</span>}
+                      {isTurn && <span className="text-[#D4A14A]">· Turn</span>}
+                    </div>
                   </div>
                 </div>
+
+                {canTradeWith && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenTrade(p.id)}
+                    title={`Trade with ${p.name}`}
+                    aria-label={`Trade with ${p.name}`}
+                    className="p-1.5 rounded-md bg-[#262C37] text-[#D4A14A] hover:bg-[#323A49] cursor-pointer shrink-0"
+                  >
+                    <ArrowLeftRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
-              {canTradeWith && (
-                <button
-                  type="button"
-                  onClick={() => onOpenTrade(p.id)}
-                  title={`Trade with ${p.name}`}
-                  aria-label={`Trade with ${p.name}`}
-                  className="p-1.5 rounded-md bg-[#262C37] text-[#D4A14A] hover:bg-[#323A49] cursor-pointer shrink-0"
-                >
-                  <ArrowLeftRight className="w-3.5 h-3.5" />
-                </button>
+              {isOffline && (
+                <div className="flex flex-wrap items-center justify-between gap-1 pt-1 border-t border-[#2D333D] text-[10px]">
+                  <span className="text-[#FCD34D] font-mono">
+                    {policy === 'bot_proxy' ? 'Hard Bot Proxy' : 'Offline · Skipping'}
+                  </span>
+                  {isHost && onProposeDisconnectPolicy && !state.activeDisconnectVote && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onProposeDisconnectPolicy(
+                            p.id,
+                            policy === 'bot_proxy' ? 'skip' : 'bot_proxy'
+                          )
+                        }
+                        className="px-1.5 py-0.5 rounded bg-[#262C37] border border-[#D4A14A]/50 text-[#FDE68A] hover:bg-[#323A49] cursor-pointer font-semibold"
+                      >
+                        {policy === 'bot_proxy' ? 'Vote Skip' : 'Vote Hard Bot'}
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           );
         })}
       </div>
+
+      {/* Queued Trade Offers */}
+      {queuedMine.length > 0 && (
+        <div className="p-2.5 border-b border-[#2D333D] bg-[#171C24] space-y-1.5">
+          <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#93C5FD]">
+            <Clock className="w-3 h-3" />
+            <span>Queued Trades ({queuedMine.length})</span>
+          </div>
+          {queuedMine.map((tr) => {
+            const target = state.players.find((pl) => pl.id === tr.toPlayerId);
+            return (
+              <div
+                key={tr.id}
+                className="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded bg-[#1D222C] border border-[#3B82F6]/40 text-[11px]"
+              >
+                <span className="truncate text-[#E2E8F0]">To {target?.name ?? 'Player'}</span>
+                <div className="flex items-center gap-1 shrink-0">
+                  {onEditQueuedTrade && (
+                    <button
+                      type="button"
+                      onClick={() => onEditQueuedTrade(tr)}
+                      aria-label={`Edit queued trade to ${target?.name ?? 'player'}`}
+                      className="p-1 rounded hover:bg-[#2A3242] text-[#93C5FD] cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                  )}
+                  {onCancelQueuedTrade && (
+                    <button
+                      type="button"
+                      onClick={() => onCancelQueuedTrade(tr.id)}
+                      aria-label={`Cancel queued trade to ${target?.name ?? 'player'}`}
+                      className="p-1 rounded hover:bg-[#450A0A] text-[#FCA5A5] cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Live Event Feed */}
       <div className="flex-1 flex flex-col min-h-0">

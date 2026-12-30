@@ -107,6 +107,13 @@ export function DeedModal({
           {space.mortgaged && (
             <div className="px-3 py-2 rounded-lg bg-[#FEF3C7] border border-[#D97706]/40 text-[#92400E] text-xs font-semibold">
               Mortgaged — no rent collected until redeemed ({formatMoney(getUnmortgageCost(space))}).
+              {typeof space.mortgageTurnsLeft === 'number' && (
+                <span className="block mt-1 font-mono text-[11px]">
+                  {space.mortgageTurnsLeft <= 1
+                    ? 'Final owner turn before reverting to the bank!'
+                    : `${space.mortgageTurnsLeft} owner turns left before reverting to the bank.`}
+                </span>
+              )}
             </div>
           )}
 
@@ -181,13 +188,13 @@ export function DeedModal({
               {space.kind === 'payday' &&
                 `Collect ${formatMoney(state.houseRules.paydaySalary)} every time you pass Payday${state.houseRules.doublePaydayExact ? ' (2× on exact landing).' : '.'}`}
               {space.kind === 'audit' &&
-                `Just visiting unless sent here by Go to Jail, 3 consecutive doubles, or a card. Exit with doubles, ${formatMoney(5000)} bail, or a Jail Pass card.`}
+                `Just visiting unless sent here by Go to Jail, 3 consecutive doubles, or a card. Exit with doubles, ${formatMoney(500)} bail, or a Jail Pass card.`}
               {space.kind === 'cashback' &&
                 `Try your luck at the Casino! Pick 1–3 lucky numbers (1–6) and roll 1 die (1 pick: 5×, 2 picks: 2.5×, 3 picks: 1.5×).${state.houseRules.cashbackJackpot ? ` Plus, taxes & fines pool here — current jackpot: ${formatMoney(state.cashbackPot)}.` : ''}`}
               {space.kind === 'go_to_audit' &&
                 'Busted! Move directly to Jail (#10). Do not collect Payday salary.'}
               {space.kind === 'tax' &&
-                `Pay ${formatMoney(space.taxAmount ?? 10000)} to the bank${state.houseRules.cashbackJackpot ? ' (pooled into the Casino jackpot).' : '.'}`}
+                `Pay ${formatMoney(space.taxAmount ?? 1000)} to the bank${state.houseRules.cashbackJackpot ? ' (pooled into the Casino jackpot).' : '.'}`}
               {space.kind === 'market_news' && 'Draw the top card from the Market News deck.'}
               {space.kind === 'bank_statement' && 'Ping! Draw the top card from the SMS Alert! deck.'}
             </p>

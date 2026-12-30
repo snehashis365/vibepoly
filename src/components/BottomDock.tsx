@@ -1,4 +1,5 @@
 import {
+  Compass,
   Download,
   Eye,
   EyeOff,
@@ -13,6 +14,7 @@ import type { CameraPreset, GameState, GraphicsTier } from '../game/types';
 interface BottomDockProps {
   state: GameState;
   isMyTurn: boolean;
+  isAnimatingMove: boolean;
   diceStatusLabel: string | null;
   graphicsTier: GraphicsTier;
   cameraPreset: CameraPreset;
@@ -24,9 +26,9 @@ interface BottomDockProps {
   onDecline: () => void;
   onPayAuditFine: () => void;
   onUseWaiver: () => void;
+  onOpenDebtModal: () => void;
   onSettleDebt: () => void;
-  onDeclareBankruptcy: () => void;
-  onEndTurn: () => void;
+  onToggleBirdEye: () => void;
   onCameraPreset: (preset: CameraPreset) => void;
   onGraphicsTier: (tier: GraphicsTier) => void;
   onToggle2D: () => void;
@@ -39,6 +41,7 @@ interface BottomDockProps {
 export function BottomDock({
   state,
   isMyTurn,
+  isAnimatingMove,
   diceStatusLabel,
   graphicsTier,
   cameraPreset,
@@ -50,9 +53,9 @@ export function BottomDock({
   onDecline,
   onPayAuditFine,
   onUseWaiver,
+  onOpenDebtModal,
   onSettleDebt,
-  onDeclareBankruptcy,
-  onEndTurn,
+  onToggleBirdEye,
   onCameraPreset,
   onGraphicsTier,
   onToggle2D,
@@ -91,17 +94,23 @@ export function BottomDock({
           </span>
         )}
 
-        {!diceStatusLabel && state.phase === 'rolling' && (
+        {!diceStatusLabel && isAnimatingMove && (
+          <span className="text-xs font-mono text-[#D4A14A] px-2.5 py-1.5 whitespace-nowrap">
+            Moving…
+          </span>
+        )}
+
+        {!diceStatusLabel && !isAnimatingMove && state.phase === 'rolling' && (
           <>
             {active?.inTaxAudit && isMyTurn && (
               <>
                 <button
                   type="button"
-                  disabled={active.cash < 5000}
+                  disabled={active.cash < 500}
                   onClick={onPayAuditFine}
                   className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#262C37] text-[#F2F4F7] hover:bg-[#323A49] disabled:opacity-40 cursor-pointer whitespace-nowrap"
                 >
-                  Bail {formatMoney(5000)}
+                  Bail {formatMoney(500)}
                 </button>
                 {active.waiverCards > 0 && (
                   <button
@@ -120,12 +129,18 @@ export function BottomDock({
               onClick={onRoll}
               className="px-4 py-2 rounded-lg text-xs font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
             >
-              {isMyTurn ? (active?.inTaxAudit ? 'Roll Doubles' : 'Roll Dice') : `Waiting (${active?.name})`}
+              {isMyTurn
+                ? active?.inTaxAudit
+                  ? 'Roll Doubles'
+                  : state.doublesStreak > 0 && state.lastDice && state.lastDice[0] === state.lastDice[1]
+                    ? 'Roll Again!'
+                    : 'Roll Dice'
+                : `Waiting (${active?.name})`}
             </button>
           </>
         )}
 
-        {!diceStatusLabel && state.phase === 'action' && pendingSpace && isMyTurn && (
+        {!diceStatusLabel && !isAnimatingMove && state.phase === 'action' && pendingSpace && isMyTurn && (
           <>
             <button
               type="button"
@@ -145,24 +160,17 @@ export function BottomDock({
           </>
         )}
 
-        {!diceStatusLabel && state.phase === 'action' && !pendingSpace && (
-          <button
-            type="button"
-            disabled={!isMyTurn || !!state.pendingCasinoPlayerId}
-            onClick={onEndTurn}
-            className="px-4 py-2 rounded-lg text-xs font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] disabled:opacity-40 cursor-pointer whitespace-nowrap"
-          >
-            {!isMyTurn
-              ? `${active?.name}'s Turn`
-              : state.pendingCasinoPlayerId
-                ? 'Casino Active'
-                : state.canRollAgain && !active?.inTaxAudit
-                  ? 'Roll Again'
-                  : 'End Turn'}
-          </button>
+        {!diceStatusLabel && !isAnimatingMove && state.phase === 'action' && !pendingSpace && (
+          <span className="text-xs font-mono text-[#9DA5B4] px-2.5 py-1.5 whitespace-nowrap">
+            {state.pendingCasinoPlayerId
+              ? `${active?.name ?? 'Player'} at Casino…`
+              : state.activeCard
+                ? 'Resolving card…'
+                : `${active?.name ?? 'Player'}'s turn`}
+          </span>
         )}
 
-        {state.phase === 'debt' && state.debt && (
+        {!isAnimatingMove && state.phase === 'debt' && state.debt && (
           <>
             <button
               type="button"
@@ -170,35 +178,47 @@ export function BottomDock({
               onClick={onSettleDebt}
               className="px-3.5 py-2 rounded-lg text-xs font-bold bg-[#2E8555] text-white hover:bg-[#256D46] disabled:opacity-40 cursor-pointer whitespace-nowrap"
             >
-              Pay Debt {formatMoney(state.debt.amount)}
+              Pay {formatMoney(state.debt.amount)}
             </button>
             <button
               type="button"
-              disabled={!isMyTurn}
-              onClick={onDeclareBankruptcy}
+              onClick={onOpenDebtModal}
               className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#7F1D1D] text-[#FEE2E2] hover:bg-[#991B1B] cursor-pointer whitespace-nowrap"
             >
-              Bankrupt
+              Settle Debt
             </button>
           </>
         )}
       </div>
 
-      {/* Camera Presets */}
+      {/* Camera Presets + One-click Bird's-Eye Toggle */}
       {!view2D && (
         <div className="flex items-center gap-1 pr-2 border-r border-[#2D333D] shrink-0">
+          <button
+            type="button"
+            onClick={onToggleBirdEye}
+            aria-label={cameraPreset === 'topdown' ? 'Exit bird-eye view' : 'Switch to bird-eye view'}
+            title="Quick Bird's-Eye overhead view of all 40 spaces"
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11px] font-bold border cursor-pointer whitespace-nowrap transition-colors ${
+              cameraPreset === 'topdown'
+                ? 'bg-[#D4A14A] text-[#16191F] border-[#D4A14A]'
+                : 'bg-[#212630] text-[#F2F4F7] border-[#D4A14A]/40 hover:border-[#D4A14A]'
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5" />
+            <span>Bird&apos;s-Eye</span>
+          </button>
           {(
             [
               ['overview', 'Overview'],
               ['follow', 'Follow'],
-              ['topdown', 'Top'],
             ] as const
           ).map(([id, label]) => (
             <button
               key={id}
               type="button"
               onClick={() => onCameraPreset(id)}
-              className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+              className={`px-2 py-1.5 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
                 cameraPreset === id
                   ? 'bg-[#2B3341] text-[#D4A14A]'
                   : 'text-[#9DA5B4] hover:text-[#F2F4F7] hover:bg-[#212630]'

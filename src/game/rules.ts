@@ -26,6 +26,7 @@ export function createFreshSpaces(): SpaceState[] {
     ownerId: null,
     level: 0,
     mortgaged: false,
+    mortgageTurnsLeft: null,
   }));
 }
 
@@ -66,6 +67,8 @@ export function createInitialGameState(
     lastCasinoResult: null,
     buildsThisTurn: 0,
     actionSeq: 0,
+    disconnectPolicies: {},
+    activeDisconnectVote: null,
   };
 }
 
@@ -169,7 +172,7 @@ export function canBuildOnSpace(
     return { ok: false, reason: 'Unmortgage all brands in this set first' };
   }
   if (space.level >= 5) return { ok: false, reason: 'Global HQ already built' };
-  if (player.cash < space.buildCost) return { ok: false, reason: `Need $${space.buildCost}` };
+  if (player.cash < space.buildCost) return { ok: false, reason: `Need ${formatINR(space.buildCost)}` };
 
   const allowMultiple = state.houseRules.allowMultipleBuildsPerTurn !== false;
   if (!allowMultiple && (state.buildsThisTurn ?? 0) >= 1) {
@@ -238,7 +241,7 @@ export function canUnmortgageSpace(
   if (space.ownerId !== playerId) return { ok: false, reason: 'Not your brand' };
   if (!space.mortgaged) return { ok: false, reason: 'Not mortgaged' };
   const cost = getUnmortgageCost(space);
-  if (player.cash < cost) return { ok: false, reason: `Need $${cost}` };
+  if (player.cash < cost) return { ok: false, reason: `Need ${formatINR(cost)}` };
   return { ok: true };
 }
 
@@ -274,7 +277,7 @@ export function calculateRent(
     const ownedCount = state.spaces.filter(
       (s) => s.kind === 'payment' && s.ownerId === owner.id && !s.mortgaged
     ).length;
-    const base = space.rent[Math.max(0, ownedCount - 1)] ?? 2500;
+    const base = space.rent[Math.max(0, ownedCount - 1)] ?? 250;
     return base * rentMultiplier;
   }
 
@@ -283,7 +286,7 @@ export function calculateRent(
       (s) => s.kind === 'courier' && s.ownerId === owner.id && !s.mortgaged
     ).length;
     const factor = ownedCount >= 2 ? 10 : 4;
-    return diceTotal * Math.max(factor, rentMultiplier > 1 ? rentMultiplier : factor) * 100;
+    return diceTotal * Math.max(factor, rentMultiplier > 1 ? rentMultiplier : factor) * 10;
   }
 
   return 0;
@@ -342,11 +345,11 @@ export function getDebtResolutionSuggestions(
 
 export function getAuctionStartBid(price: number, startPercent: number): number {
   const clamped = Math.max(10, Math.min(100, Math.round(startPercent / 10) * 10));
-  return Math.max(1000, Math.round((price * clamped) / 100 / 1000) * 1000);
+  return Math.max(100, Math.round((price * clamped) / 100 / 100) * 100);
 }
 
-export const CASINO_MIN_BET = 1000;
-export const CASINO_MAX_BET = 50000;
+export const CASINO_MIN_BET = 100;
+export const CASINO_MAX_BET = 5000;
 
 /** Total return multiplier based on how many numbers (1–3) are chosen on a 1–6 die roll. */
 export function getCasinoMultiplier(pickCount: number): number {
@@ -380,7 +383,7 @@ export interface TradeValueSummary {
   fairnessLabel: 'Balanced' | 'Favors You' | 'Favors Them';
 }
 
-const JAIL_PASS_VALUE = 5000;
+const JAIL_PASS_VALUE = 500;
 
 export function getSpaceTradeValue(space: SpaceState): number {
   return space.mortgaged ? Math.round(space.mortgageValue * 0.65) : space.price;
@@ -461,7 +464,7 @@ export function summarizeTradeValue(
 
   const viewerNet = viewerPerspective === 'sender' ? netForSender : netForRecipient;
   const fairnessLabel =
-    Math.abs(viewerNet) <= 3000
+    Math.abs(viewerNet) <= 300
       ? 'Balanced'
       : viewerNet > 0
         ? 'Favors You'
@@ -484,6 +487,282 @@ export function summarizeTradeValue(
 
 export function formatMoney(amount: number): string {
   return formatINR(amount);
+}
+
+export const DEFAULT_MAX_TRADE_GAP = 5000;
+export const DEFAULT_MORTGAGE_EXPIRY_TURNS = 8;
+export const DEFAULT_AUCTION_DURATION_SEC = 15;
+
+export function getMaxTradeValueGap(state: GameState): number {
+  return typeof state.houseRules.maxTradeValueGap === 'number'
+    ? Math.max(0, state.houseRules.maxTradeValueGap)
+    : DEFAULT_MAX_TRADE_GAP;
+}
+
+export function getMortgageExpiryTurns(state: GameState): number {
+  return typeof state.houseRules.mortgageExpiryTurns === 'number'
+    ? Math.max(2, Math.min(20, Math.round(state.houseRules.mortgageExpiryTurns)))
+    : DEFAULT_MORTGAGE_EXPIRY_TURNS;
+}
+
+export function getAuctionDurationSec(state: GameState): number {
+  return typeof state.houseRules.auctionDurationSec === 'number'
+    ? Math.max(10, Math.min(30, Math.round(state.houseRules.auctionDurationSec)))
+    : DEFAULT_AUCTION_DURATION_SEC;
+}
+
+/** Validates ownership, cash, Jail Passes, unbuilt status, and symmetric trade value gap cap. */
+export function validateTradeOffer(
+  state: GameState,
+  offer: Pick<
+    TradeOffer,
+    | 'fromPlayerId'
+    | 'toPlayerId'
+    | 'offerCash'
+    | 'offerSpaces'
+    | 'offerWaivers'
+    | 'requestCash'
+    | 'requestSpaces'
+    | 'requestWaivers'
+  >
+): { ok: boolean; reason?: string; gap: number; maxGap: number } {
+  const maxGap = getMaxTradeValueGap(state);
+  const from = getPlayerById(state, offer.fromPlayerId);
+  const to = getPlayerById(state, offer.toPlayerId);
+  if (!from || !to || from.bankrupt || to.bankrupt || from.id === to.id) {
+    return { ok: false, reason: 'Invalid trade participants.', gap: 0, maxGap };
+  }
+  const hasContent =
+    offer.offerCash > 0 ||
+    offer.requestCash > 0 ||
+    offer.offerSpaces.length > 0 ||
+    offer.requestSpaces.length > 0 ||
+    offer.offerWaivers > 0 ||
+    offer.requestWaivers > 0;
+  if (!hasContent) {
+    return { ok: false, reason: 'Add cash, brands, or a Jail Pass first.', gap: 0, maxGap };
+  }
+  if (offer.offerCash < 0 || offer.requestCash < 0) {
+    return { ok: false, reason: 'Cash cannot be negative.', gap: 0, maxGap };
+  }
+  if (offer.offerCash > from.cash) {
+    return { ok: false, reason: `${from.name} doesn't have ${formatINR(offer.offerCash)}.`, gap: 0, maxGap };
+  }
+  if (offer.requestCash > to.cash) {
+    return { ok: false, reason: `${to.name} doesn't have ${formatINR(offer.requestCash)}.`, gap: 0, maxGap };
+  }
+  if (offer.offerWaivers > from.waiverCards || offer.requestWaivers > to.waiverCards) {
+    return { ok: false, reason: 'Not enough Jail Pass cards.', gap: 0, maxGap };
+  }
+  if (!offer.offerSpaces.every((idx) => canTradeSpace(state, from.id, idx))) {
+    return { ok: false, reason: 'Cannot trade brands in a set with upgrades.', gap: 0, maxGap };
+  }
+  if (!offer.requestSpaces.every((idx) => canTradeSpace(state, to.id, idx))) {
+    return { ok: false, reason: 'Requested brand belongs to a set with upgrades.', gap: 0, maxGap };
+  }
+  const summary = summarizeTradeValue(state, offer, 'sender');
+  const gap = Math.abs(summary.offerTotal - summary.requestTotal);
+  if (gap > maxGap) {
+    return {
+      ok: false,
+      reason: `Value gap (${formatINR(gap)}) exceeds the ${formatINR(maxGap)} limit.`,
+      gap,
+      maxGap,
+    };
+  }
+  return { ok: true, gap, maxGap };
+}
+
+export interface CategoryRival {
+  ownerId: string;
+  ownerName: string;
+  accentColor: string;
+  spaceNames: string[];
+  spaceIndices: number[];
+}
+
+/** Finds other active players owning brands in the same category/group so the Assets drawer can offer 1-click trades. */
+export function getCategoryRivals(
+  state: GameState,
+  selfPlayerId: string,
+  groupKey: string
+): CategoryRival[] {
+  const members = state.spaces.filter((s) => {
+    if (groupKey === 'payments') return s.kind === 'payment';
+    if (groupKey === 'couriers') return s.kind === 'courier';
+    return s.kind === 'property' && s.group === groupKey;
+  });
+  const byOwner = new Map<string, CategoryRival>();
+  for (const space of members) {
+    if (!space.ownerId || space.ownerId === selfPlayerId) continue;
+    const owner = getPlayerById(state, space.ownerId);
+    if (!owner || owner.bankrupt) continue;
+    const existing = byOwner.get(owner.id);
+    if (existing) {
+      existing.spaceNames.push(space.name);
+      existing.spaceIndices.push(space.index);
+    } else {
+      byOwner.set(owner.id, {
+        ownerId: owner.id,
+        ownerName: owner.name,
+        accentColor: owner.accentColor,
+        spaceNames: [space.name],
+        spaceIndices: [space.index],
+      });
+    }
+  }
+  return Array.from(byOwner.values());
+}
+
+/** Returns the active disconnect policy for a player ('skip' by default). */
+export function getDisconnectPolicy(state: GameState, playerId: string): 'skip' | 'bot_proxy' {
+  return state.disconnectPolicies?.[playerId] ?? 'skip';
+}
+
+/** Returns true if a player is currently offline in P2P and has bot proxy enabled via majority vote. */
+export function isBotProxiedPlayer(state: GameState, player: PlayerState | null | undefined): boolean {
+  if (!player || player.bankrupt || player.isBot) return false;
+  if (state.mode !== 'p2p') return false;
+  const offline = player.connectionStatus === 'offline' || player.connectionStatus === 'reconnecting';
+  return offline && getDisconnectPolicy(state, player.id) === 'bot_proxy';
+}
+
+/** Returns true if a player is offline in P2P and should be skipped while waiting for vote or reconnect. */
+export function isSkippedOfflinePlayer(state: GameState, player: PlayerState | null | undefined): boolean {
+  if (!player || player.bankrupt || player.isBot) return false;
+  if (state.mode !== 'p2p') return false;
+  const offline = player.connectionStatus === 'offline' || player.connectionStatus === 'reconnecting';
+  return offline && getDisconnectPolicy(state, player.id) !== 'bot_proxy';
+}
+
+/** Returns connected human players eligible to vote on disconnect handling. */
+export function getConnectedHumanVoterIds(state: GameState, excludePlayerId?: string): string[] {
+  return state.players
+    .filter(
+      (p) =>
+        !p.bankrupt &&
+        !p.isBot &&
+        p.id !== excludePlayerId &&
+        (p.connectionStatus === 'connected' || p.connectionStatus === 'local')
+    )
+    .map((p) => p.id);
+}
+
+/** Formats an active card popup message from the perspective of a specific viewer player. */
+export function formatActiveCardForViewer(
+  activeCard: NonNullable<GameState['activeCard']>,
+  viewerPlayerId: string | null,
+  players: PlayerState[]
+): { headline: string; message: string; personalNote: string | null } {
+  const { card, playerId, playerName, deltas, resolvedAmount } = activeCard;
+  const isActor = viewerPlayerId === playerId;
+  const actor = isActor ? 'You' : playerName;
+  const eff = card.effect;
+  const viewerDelta = viewerPlayerId && deltas ? deltas[viewerPlayerId] ?? 0 : 0;
+
+  if (eff.type === 'collect_each') {
+    const total =
+      resolvedAmount ?? (deltas ? Math.max(0, deltas[playerId] ?? 0) : eff.amount * Math.max(0, players.length - 1));
+    if (isActor) {
+      return {
+        headline: `You received ${card.title}!`,
+        message: `You collected ${formatINR(total)} total (${formatINR(eff.amount)} share from each player).`,
+        personalNote: total > 0 ? `+${formatINR(total)} credited to your balance.` : null,
+      };
+    }
+    const paid = viewerDelta < 0 ? Math.abs(viewerDelta) : eff.amount;
+    return {
+      headline: `${playerName} received ${card.title}`,
+      message: `${playerName} received ${card.title} — you paid ${formatINR(paid)} for your share.`,
+      personalNote: `-${formatINR(paid)} deducted from your balance.`,
+    };
+  }
+
+  if (eff.type === 'pay_each') {
+    const total = resolvedAmount ?? eff.amount * Math.max(0, players.length - 1);
+    if (isActor) {
+      return {
+        headline: card.title,
+        message: `You paid ${formatINR(eff.amount)} to each active player (${formatINR(total)} total).`,
+        personalNote: `-${formatINR(total)} total payout.`,
+      };
+    }
+    const got = viewerDelta > 0 ? viewerDelta : eff.amount;
+    return {
+      headline: `${playerName} drew ${card.title}`,
+      message: `${playerName} paid you ${formatINR(got)} from ${card.title}.`,
+      personalNote: `+${formatINR(got)} credited to your balance.`,
+    };
+  }
+
+  if (eff.type === 'cash') {
+    const amt = Math.abs(eff.amount);
+    if (eff.amount >= 0) {
+      return {
+        headline: isActor ? `You got ${card.title}!` : `${playerName} got ${card.title}`,
+        message: isActor
+          ? `${card.description}`
+          : `${playerName} collected ${formatINR(amt)} from ${card.title}.`,
+        personalNote: isActor ? `+${formatINR(amt)} added to your balance.` : null,
+      };
+    }
+    return {
+      headline: isActor ? card.title : `${playerName} hit ${card.title}`,
+      message: isActor
+        ? `${card.description}`
+        : `${playerName} had to pay ${formatINR(amt)} for ${card.title}.`,
+      personalNote: isActor ? `-${formatINR(amt)} charged.` : null,
+    };
+  }
+
+  if (eff.type === 'per_upgrade') {
+    const amt = resolvedAmount ?? 0;
+    return {
+      headline: isActor ? card.title : `${playerName} drew ${card.title}`,
+      message: isActor
+        ? amt > 0
+          ? `You owe ${formatINR(amt)} in upgrade fees (${formatINR(eff.storeCost)}/Store, ${formatINR(eff.hqCost)}/HQ).`
+          : `No upgrades yet — you pay ${formatINR(0)}!`
+        : amt > 0
+          ? `${playerName} paid ${formatINR(amt)} in upgrade fees.`
+          : `${playerName} has no upgrades — paid ${formatINR(0)}.`,
+      personalNote: isActor && amt > 0 ? `-${formatINR(amt)} charged.` : null,
+    };
+  }
+
+  if (eff.type === 'waiver') {
+    return {
+      headline: isActor ? `You won a ${card.title}!` : `${playerName} won a ${card.title}`,
+      message: isActor
+        ? `Keep this card to exit Jail free, or trade it to another player.`
+        : `${playerName} picked up a ${card.title} to exit Jail free.`,
+      personalNote: null,
+    };
+  }
+
+  if (eff.type === 'go_to_audit') {
+    return {
+      headline: isActor ? `You were sent to Jail!` : `${playerName} was sent to Jail!`,
+      message: isActor
+        ? `Go directly to Jail. Do not pass Payday or collect salary.`
+        : `${playerName} was sent straight to Jail without collecting Payday.`,
+      personalNote: null,
+    };
+  }
+
+  if (isActor) {
+    return {
+      headline: card.title,
+      message: card.description,
+      personalNote: null,
+    };
+  }
+
+  return {
+    headline: `${actor} drew ${card.title}`,
+    message: card.description.replace(/\bYou\b/g, playerName).replace(/\byou\b/g, playerName).replace(/\byour\b/g, `${playerName}'s`),
+    personalNote: null,
+  };
 }
 
 export function normalizeLobbyName(raw: string): string {

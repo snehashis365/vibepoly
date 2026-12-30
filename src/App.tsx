@@ -18,6 +18,7 @@ import { BottomDock } from './components/BottomDock';
 import { BrandLogo } from './components/BrandLogo';
 import { CardModal } from './components/CardModal';
 import { CasinoModal } from './components/CasinoModal';
+import { DebtModal } from './components/DebtModal';
 import { DeedModal } from './components/DeedModal';
 import { LobbyModal } from './components/LobbyModal';
 import { RosterTradeDrawer } from './components/RosterTradeDrawer';
@@ -41,14 +42,17 @@ import {
   createLocalHotseatState,
   formatMoney,
   getActivePlayer,
+  getConnectedHumanVoterIds,
   getDebtResolutionSuggestions,
   getSpaceTradeValue,
+  isBotProxiedPlayer,
   summarizeTradeValue,
   type LocalSeatConfig,
 } from './game/rules';
 import type {
   BotDifficulty,
   CameraPreset,
+  DisconnectPolicy,
   GameAction,
   GameEvent,
   GameState,
@@ -60,18 +64,23 @@ import type {
 import { soundEngine } from './services/audio';
 import {
   P2PRoomClient,
+  probeRoomLive,
   type P2PConnectionStatus,
 } from './services/p2p';
 import {
+  clearActiveP2PSession,
   exportGameJson,
   getRoomIdFromHash,
+  loadActiveP2PSession,
   loadGraphicsTier,
   loadLocalProfile,
   parseImportedGameJson,
+  saveActiveP2PSession,
   saveGameSnapshot,
   saveGraphicsTier,
   saveLocalProfile,
   setRoomHash,
+  type ActiveP2PSession,
 } from './services/profile';
 
 const DEFAULT_NAMES = ['Alex', 'Sam', 'Maya', 'Jordan'];
@@ -189,6 +198,12 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [timerTick, setTimerTick] = useState(() => Date.now());
+  const [isAnimatingMove, setIsAnimatingMove] = useState(false);
+  const [debtModalOpen, setDebtModalOpen] = useState(false);
+  const [rejoinCandidate, setRejoinCandidate] = useState<{
+    session: ActiveP2PSession;
+    snapshot: GameState;
+  } | null>(null);
 
   const stateRef = useRef<GameState>(gameState);
   stateRef.current = gameState;
@@ -196,9 +211,23 @@ export default function App() {
   const profileRef = useRef<LocalProfile>(profile);
   profileRef.current = profile;
 
+  const show3DRef = useRef(true);
+  show3DRef.current = !view2D && !webglLost;
+
+  const lastNonBirdPresetRef = useRef<CameraPreset>('overview');
+  const isReconnectingRef = useRef(false);
+  const moveTimerRef = useRef<number | null>(null);
   const p2pRef = useRef<P2PRoomClient | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastRollWarnRef = useRef<number | null>(null);
+
+  const finishMovement = useCallback(() => {
+    if (moveTimerRef.current) {
+      window.clearTimeout(moveTimerRef.current);
+      moveTimerRef.current = null;
+    }
+    setIsAnimatingMove(false);
+  }, []);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -218,10 +247,63 @@ export default function App() {
       if (res.events.length > 0) {
         playEventSounds(res.events);
         setEventBatch((prev) => ({ events: res.events, version: prev.version + 1 }));
+
+        // Gate post-roll modals & prompts until dice tumble + piece hop complete
+        const hasMove = res.events.some(
+          (e) => e.type === 'DICE_ROLLED' || e.type === 'TOKEN_MOVED'
+        );
+        if (hasMove) {
+          const hopSteps = res.events.reduce(
+            (sum, e) => (e.type === 'TOKEN_MOVED' ? sum + e.path.length : sum),
+            0
+          );
+          const hasDice = res.events.some((e) => e.type === 'DICE_ROLLED');
+          const fallbackMs = show3DRef.current
+            ? Math.min(4800, (hasDice ? 1200 : 120) + hopSteps * 180 + 450)
+            : Math.min(900, 120 + hopSteps * 45);
+          setIsAnimatingMove(true);
+          if (moveTimerRef.current) window.clearTimeout(moveTimerRef.current);
+          moveTimerRef.current = window.setTimeout(() => {
+            moveTimerRef.current = null;
+            setIsAnimatingMove(false);
+          }, fallbackMs);
+        }
+
+        // Context-aware foreclosure & doubles notifications
+        const viewerId =
+          res.state.mode === 'local'
+            ? getActivePlayer(res.state)?.id ?? ''
+            : profileRef.current.id;
+        for (const ev of res.events) {
+          if (ev.type === 'MORTGAGE_FORECLOSED') {
+            const sp = res.state.spaces[ev.spaceIndex];
+            const prevOwner = res.state.players.find((p) => p.id === ev.previousOwnerId);
+            if (sp) {
+              showToast(
+                ev.previousOwnerId === viewerId
+                  ? `Your ${sp.name} reverted to the bank.`
+                  : `${prevOwner?.name ?? 'Player'}'s ${sp.name} reverted to the bank.`
+              );
+            }
+          }
+        }
       }
+
       if (res.state.phase !== 'lobby') {
         saveGameSnapshot(res.state);
+        if (res.state.mode === 'p2p' && res.state.phase !== 'game_over') {
+          saveActiveP2PSession({
+            roomId: res.state.roomId,
+            playerId: profileRef.current.id,
+            playerName: profileRef.current.name,
+            turnNumber: res.state.turnNumber,
+            savedAt: Date.now(),
+          });
+        } else if (res.state.phase === 'game_over') {
+          clearActiveP2PSession();
+        }
       }
+
       if (broadcast && res.state.mode === 'p2p' && p2pRef.current) {
         p2pRef.current.broadcastAction(action);
       }
@@ -253,7 +335,34 @@ export default function App() {
     !activePlayer.isBot &&
     (gameState.mode === 'local' || activePlayer.id === profile.id);
 
-  // Bot automation driver (active bot turns, auctions, and trade responses; host-driven in P2P)
+  // Auto-open DebtModal once movement finishes when entering debt phase
+  useEffect(() => {
+    if (gameState.phase === 'debt' && !isAnimatingMove) {
+      setDebtModalOpen(true);
+    } else if (gameState.phase !== 'debt') {
+      setDebtModalOpen(false);
+    }
+  }, [gameState.phase, isAnimatingMove]);
+
+  // Silently probe localStorage's last active P2P session on startup (works for base URL & #room= link)
+  useEffect(() => {
+    if (isAutoStart) return;
+    const saved = loadActiveP2PSession();
+    if (!saved) return;
+    let cancelled = false;
+    void probeRoomLive(saved.roomId, 2800).then((snapshot) => {
+      if (cancelled || !snapshot) return;
+      const inMatch = snapshot.players.some((p) => p.id === saved.playerId && !p.bankrupt);
+      if (inMatch && snapshot.phase !== 'game_over') {
+        setRejoinCandidate({ session: saved, snapshot });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAutoStart]);
+
+  // Bot automation driver (bots + majority-voted Hard Bot proxy for offline players; host-driven in P2P)
   useEffect(() => {
     if (
       gameState.phase === 'lobby' ||
@@ -263,9 +372,13 @@ export default function App() {
       return;
     }
 
-    // 1. Check incoming trades targeted at bots
+    // 1. Check incoming trades targeted at bots (or bot-proxied offline players)
     const botTrade = gameState.pendingTrades.find(
-      (t) => t.status === 'pending' && gameState.players.some((p) => p.id === t.toPlayerId && p.isBot && !p.bankrupt)
+      (t) =>
+        t.status === 'pending' &&
+        gameState.players.some(
+          (p) => p.id === t.toPlayerId && isBotProxiedPlayer(gameState, p) && !p.bankrupt
+        )
     );
     if (botTrade) {
       const tId = window.setTimeout(() => {
@@ -288,20 +401,21 @@ export default function App() {
       return;
     }
 
-    // 3. Drive active bot turn
+    // 3. Drive active bot or bot-proxied player turn (wait for movement animations to finish)
+    if (isAnimatingMove) return;
     const ap = getActivePlayer(gameState);
-    if (!ap?.isBot || ap.bankrupt) return;
+    if (!ap || !isBotProxiedPlayer(gameState, ap) || ap.bankrupt) return;
 
     const delayMs = gameState.activeCard
       ? 1400
       : gameState.phase === 'rolling'
         ? 950
-        : 1950;
+        : 1650;
 
     const tId = window.setTimeout(() => {
       const cur = stateRef.current;
       const curAp = getActivePlayer(cur);
-      if (!curAp?.isBot || curAp.bankrupt) return;
+      if (!curAp || !isBotProxiedPlayer(cur, curAp) || curAp.bankrupt) return;
       const next = decideBotTurnAction(cur, Date.now());
       if (next === 'ROLL') {
         const bytes = new Uint32Array(3);
@@ -319,7 +433,7 @@ export default function App() {
     }, delayMs);
 
     return () => window.clearTimeout(tId);
-  }, [gameState, isHostClient, applyAction]);
+  }, [gameState, isHostClient, isAnimatingMove, applyAction]);
 
   // Tab title notification for P2P turn changes
   useEffect(() => {
@@ -393,6 +507,7 @@ export default function App() {
       void p2pRef.current?.leave();
       p2pRef.current = null;
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (moveTimerRef.current) window.clearTimeout(moveTimerRef.current);
     };
   }, []);
 
@@ -466,6 +581,8 @@ export default function App() {
       await p2pRef.current.leave();
       p2pRef.current = null;
     }
+    isReconnectingRef.current = false;
+    clearActiveP2PSession();
     setInP2PRoom(false);
     setP2pStatus('idle');
     setP2pPeerCount(0);
@@ -478,19 +595,21 @@ export default function App() {
   }, [applyAction]);
 
   const handleJoinP2P = useCallback(
-    async (slugRaw: string) => {
+    async (slugRaw: string, existingSnapshot?: GameState) => {
       const slug = slugRaw.trim() || generateRoomSlug();
       setRoomSlug(slug);
       setRoomHash(slug);
+      setRejoinCandidate(null);
 
       if (p2pRef.current) {
         await p2pRef.current.leave();
         p2pRef.current = null;
       }
 
-      const freshLobby = createInitialGameState(slug, 'p2p', RULES_PRESETS.classic);
-      stateRef.current = freshLobby;
-      setGameState(freshLobby);
+      const initialState = existingSnapshot ?? createInitialGameState(slug, 'p2p', RULES_PRESETS.classic);
+      isReconnectingRef.current = Boolean(existingSnapshot);
+      stateRef.current = initialState;
+      setGameState(initialState);
       setInP2PRoom(true);
 
       const client = new P2PRoomClient(slug, profileRef.current, {
@@ -545,36 +664,49 @@ export default function App() {
         },
         onDicePhase: (label) => setDiceStatusLabel(label),
         onError: (msg) => showToast(`P2P: ${msg}`),
+        shouldAnnounceReconnect: () => isReconnectingRef.current,
       });
 
       p2pRef.current = client;
 
-      // Join ourselves as initial player/host right away so Lobby populates immediately
-      applyAction(
-        {
-          type: 'JOIN_LOBBY',
-          player: {
-            id: profileRef.current.id,
-            peerId: null,
-            name: profileRef.current.name || 'Player',
-            accentColor: profileRef.current.accentColor,
-            tokenShape: profileRef.current.tokenShape,
-            avatarDataUrl: profileRef.current.avatarDataUrl,
-            isHost: true,
-            connectionStatus: 'connected',
+      if (!existingSnapshot) {
+        // Join ourselves as initial player/host right away so Lobby populates immediately
+        applyAction(
+          {
+            type: 'JOIN_LOBBY',
+            player: {
+              id: profileRef.current.id,
+              peerId: null,
+              name: profileRef.current.name || 'Player',
+              accentColor: profileRef.current.accentColor,
+              tokenShape: profileRef.current.tokenShape,
+              avatarDataUrl: profileRef.current.avatarDataUrl,
+              isHost: true,
+              connectionStatus: 'connected',
+            },
           },
-        },
-        false
-      );
+          false
+        );
+      }
 
       try {
         await client.connect();
+        if (existingSnapshot) {
+          const peerId = client.getPeerId();
+          if (peerId) {
+            applyAction(
+              { type: 'RECONNECT_PLAYER', playerId: profileRef.current.id, peerId },
+              true
+            );
+          }
+          showToast(`Rejoined room #${slug}!`);
+        }
         client.requestMajoritySync();
       } catch {
         showToast('Could not reach WebRTC relay. You can still play Local Pass-and-Play.');
       }
     },
-    [applyAction, showToast]
+    [applyAction, reconcileOwnProfileFromState, showToast]
   );
 
   const handleAddBotP2P = useCallback(
@@ -667,36 +799,6 @@ export default function App() {
     );
   }, [applyAction]);
 
-  const handleEndTurnOrRollAgain = useCallback(() => {
-    const cur = stateRef.current;
-    const ap = getActivePlayer(cur);
-    if (!ap) return;
-    const shouldRollImmediately =
-      cur.phase === 'action' &&
-      cur.pendingBuySpaceIndex === null &&
-      cur.canRollAgain &&
-      !ap.inTaxAudit &&
-      !ap.bankrupt;
-
-    applyAction({ type: 'END_TURN', playerId: ap.id, now: Date.now() }, true);
-
-    if (shouldRollImmediately) {
-      if (cur.mode === 'p2p') {
-        window.setTimeout(() => {
-          const next = stateRef.current;
-          if (next.phase === 'rolling' && !getActivePlayer(next)?.inTaxAudit) {
-            handleRoll();
-          }
-        }, 80);
-      } else if (
-        stateRef.current.phase === 'rolling' &&
-        !getActivePlayer(stateRef.current)?.inTaxAudit
-      ) {
-        handleRoll();
-      }
-    }
-  }, [applyAction, handleRoll]);
-
   const handleGraphicsTierChange = useCallback((tier: GraphicsTier) => {
     setGraphicsTier(tier);
     saveGraphicsTier(tier);
@@ -711,7 +813,21 @@ export default function App() {
   }, []);
 
   const handleCameraPreset = useCallback((preset: CameraPreset) => {
+    if (preset !== 'topdown') {
+      lastNonBirdPresetRef.current = preset;
+    }
     setCameraPreset(preset);
+    setCameraTrigger((prev) => prev + 1);
+  }, []);
+
+  const handleToggleBirdEye = useCallback(() => {
+    setCameraPreset((prev) => {
+      if (prev === 'topdown') {
+        return lastNonBirdPresetRef.current || 'overview';
+      }
+      lastNonBirdPresetRef.current = prev;
+      return 'topdown';
+    });
     setCameraTrigger((prev) => prev + 1);
   }, []);
 
@@ -745,6 +861,8 @@ export default function App() {
       await p2pRef.current.leave();
       p2pRef.current = null;
     }
+    isReconnectingRef.current = false;
+    clearActiveP2PSession();
     setInP2PRoom(false);
     setSelectedSpaceIndex(null);
     setTradeTarget(null);
@@ -836,6 +954,7 @@ export default function App() {
             setWebglLost(true);
             showToast('3D graphics context paused — switched to 2D view.');
           }}
+          onMovementComplete={finishMovement}
         />
       ) : (
         <Board2DFallback
@@ -990,17 +1109,124 @@ export default function App() {
                     true
                   )
                 }
+                onOpenTrade={(opponentId) => setTradeTarget({ toPlayerId: opponentId })}
               />
 
               <RosterTradeDrawer
                 state={gameState}
                 selfPlayerId={profile.id}
+                isHost={isHostClient}
                 open={rosterOpen}
                 onToggleOpen={() => setRosterOpen((o) => !o)}
                 onOpenTrade={(opponentId) => setTradeTarget({ toPlayerId: opponentId })}
+                onProposeDisconnectPolicy={(targetPlayerId: string, policy: DisconnectPolicy) =>
+                  applyAction(
+                    {
+                      type: 'PROPOSE_DISCONNECT_POLICY',
+                      hostPlayerId: profile.id,
+                      targetPlayerId,
+                      proposedPolicy: policy,
+                      now: Date.now(),
+                    },
+                    true
+                  )
+                }
+                onEditQueuedTrade={(trade) =>
+                  setTradeTarget({ toPlayerId: trade.toPlayerId, initialOffer: trade })
+                }
+                onCancelQueuedTrade={(tradeId) =>
+                  actingPlayerId &&
+                  applyAction(
+                    {
+                      type: 'RESPOND_TRADE',
+                      playerId: actingPlayerId,
+                      tradeId,
+                      decision: 'cancel',
+                      now: Date.now(),
+                    },
+                    true
+                  )
+                }
               />
             </>
           )}
+
+          {/* Disconnect Policy Majority Vote Banner */}
+          {!hudHidden && gameState.mode === 'p2p' && gameState.activeDisconnectVote && (() => {
+            const vote = gameState.activeDisconnectVote;
+            const target = gameState.players.find((p) => p.id === vote.targetPlayerId);
+            const voters = getConnectedHumanVoterIds(gameState, vote.targetPlayerId);
+            const needed = Math.floor(voters.length / 2) + 1;
+            const yesCount = Object.values(vote.votes).filter((v) => v === vote.proposedPolicy).length;
+            const canVote = voters.includes(profile.id);
+            const myVote = vote.votes[profile.id];
+            return (
+              <div className="fixed top-14 left-1/2 -translate-x-1/2 z-30 w-[min(500px,94vw)] rounded-xl bg-[#1C212B]/96 border border-[#F59E0B]/70 shadow-2xl px-4 py-3 text-xs space-y-2 pointer-events-auto">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display font-bold text-[#FEF3C7]">
+                    Vote: {vote.proposedPolicy === 'bot_proxy' ? 'Hard Bot Proxy' : 'Skip Turns'} for {target?.name ?? 'Player'}
+                  </span>
+                  <span className="font-mono text-[11px] text-[#FCD34D]">
+                    {yesCount}/{needed} needed
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#CBD5E1]">
+                  Turns skip automatically while voting is open or tied. Real players only.
+                </p>
+                <div className="flex items-center justify-between gap-2">
+                  {canVote ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyAction(
+                            { type: 'CAST_DISCONNECT_VOTE', voterPlayerId: profile.id, vote: 'skip' },
+                            true
+                          )
+                        }
+                        className={`px-3 py-1 rounded-md font-semibold cursor-pointer border ${
+                          myVote === 'skip'
+                            ? 'bg-[#334155] border-[#94A3B8] text-white'
+                            : 'bg-[#151920] border-[#2D333D] text-[#CBD5E1] hover:text-white'
+                        }`}
+                      >
+                        Skip Turns
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          applyAction(
+                            { type: 'CAST_DISCONNECT_VOTE', voterPlayerId: profile.id, vote: 'bot_proxy' },
+                            true
+                          )
+                        }
+                        className={`px-3 py-1 rounded-md font-semibold cursor-pointer border ${
+                          myVote === 'bot_proxy'
+                            ? 'bg-[#D4A14A] border-[#FDE047] text-[#16191F]'
+                            : 'bg-[#151920] border-[#2D333D] text-[#FDE68A] hover:border-[#D4A14A]'
+                        }`}
+                      >
+                        Hard Bot Proxy
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-[#9DA5B4]">Waiting for votes…</span>
+                  )}
+                  {isHostClient && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        applyAction({ type: 'CANCEL_DISCONNECT_VOTE', hostPlayerId: profile.id }, true)
+                      }
+                      className="text-[11px] text-[#9DA5B4] hover:text-[#FCA5A5] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Incoming Trade Response Prompt with Live Value Comparison */}
           {!hudHidden && incomingTrades.length > 0 && (
@@ -1020,9 +1246,9 @@ export default function App() {
                       </span>
                       <span
                         className={`font-mono text-[11px] font-bold tabular-nums ${
-                          summary.netForRecipient > 3000
+                          summary.netForRecipient > 300
                             ? 'text-[#86EFAC]'
-                            : summary.netForRecipient < -3000
+                            : summary.netForRecipient < -300
                               ? 'text-[#FCA5A5]'
                               : 'text-[#D4A14A]'
                         }`}
@@ -1069,7 +1295,7 @@ export default function App() {
                           ) : null;
                         })}
                         {trade.offerWaivers > 0 && (
-                          <div>{trade.offerWaivers}× Jail Pass ({formatMoney(5000)} est.)</div>
+                          <div>{trade.offerWaivers}× Jail Pass ({formatMoney(500)} est.)</div>
                         )}
                       </div>
                       <div className="bg-[#1C212B] rounded-lg p-2.5 border border-[#2D333D] space-y-1">
@@ -1097,7 +1323,7 @@ export default function App() {
                           ) : null;
                         })}
                         {trade.requestWaivers > 0 && (
-                          <div>{trade.requestWaivers}× Jail Pass ({formatMoney(5000)} est.)</div>
+                          <div>{trade.requestWaivers}× Jail Pass ({formatMoney(500)} est.)</div>
                         )}
                       </div>
                     </div>
@@ -1190,8 +1416,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Auction Overlay Bar */}
-          {gameState.phase === 'auction' && gameState.activeAuction && actingPlayerId && (
+          {/* Auction Overlay Bar (waits until piece finishes hopping) */}
+          {!isAnimatingMove && gameState.phase === 'auction' && gameState.activeAuction && actingPlayerId && (
             <AuctionBar
               state={gameState}
               actingPlayerId={actingPlayerId}
@@ -1215,6 +1441,7 @@ export default function App() {
           <BottomDock
             state={gameState}
             isMyTurn={isMyTurn}
+            isAnimatingMove={isAnimatingMove}
             diceStatusLabel={diceStatusLabel}
             graphicsTier={graphicsTier}
             cameraPreset={cameraPreset}
@@ -1250,6 +1477,7 @@ export default function App() {
                 true
               )
             }
+            onOpenDebtModal={() => setDebtModalOpen(true)}
             onSettleDebt={() =>
               actingPlayerId &&
               applyAction(
@@ -1257,14 +1485,7 @@ export default function App() {
                 true
               )
             }
-            onDeclareBankruptcy={() =>
-              actingPlayerId &&
-              applyAction(
-                { type: 'DECLARE_BANKRUPTCY', playerId: actingPlayerId, now: Date.now() },
-                true
-              )
-            }
-            onEndTurn={handleEndTurnOrRollAgain}
+            onToggleBirdEye={handleToggleBirdEye}
             onCameraPreset={handleCameraPreset}
             onGraphicsTier={handleGraphicsTierChange}
             onToggle2D={() => {
@@ -1282,10 +1503,16 @@ export default function App() {
         </>
       )}
 
-      {/* Card Reveal Modal */}
-      {gameState.activeCard && (
+      {/* Card Reveal Modal (waits until piece finishes hopping; observer-aware copy) */}
+      {!isAnimatingMove && gameState.activeCard && (
         <CardModal
           activeCard={gameState.activeCard}
+          viewerPlayerId={
+            gameState.mode === 'local'
+              ? gameState.activeCard.playerId
+              : profile.id
+          }
+          players={gameState.players}
           onDismiss={() =>
             applyAction(
               { type: 'DISMISS_CARD', playerId: actingPlayerId ?? gameState.activeCard!.playerId },
@@ -1295,8 +1522,8 @@ export default function App() {
         />
       )}
 
-      {/* Interactive Casino Dice Mini-Game */}
-      {gameState.pendingCasinoPlayerId && !gameState.activeCard && (() => {
+      {/* Interactive Casino Dice Mini-Game (waits until piece finishes hopping) */}
+      {!isAnimatingMove && gameState.pendingCasinoPlayerId && !gameState.activeCard && (() => {
         const casinoPlayer = gameState.players.find(
           (p) => p.id === gameState.pendingCasinoPlayerId
         );
@@ -1323,10 +1550,12 @@ export default function App() {
               );
               if (ok) {
                 const won = chosenNumbers.includes(rolledDie);
+                const isSelf =
+                  gameState.mode === 'local' || casinoPlayer.id === profile.id;
                 showToast(
                   won
-                    ? `Casino WIN! Rolled ${rolledDie} — lucky hit!`
-                    : `Casino miss: rolled ${rolledDie}.`
+                    ? `${isSelf ? 'You won' : `${casinoPlayer.name} won`} at the Casino! Rolled ${rolledDie}.`
+                    : `${isSelf ? 'Casino miss' : `${casinoPlayer.name} missed at Casino`}: rolled ${rolledDie}.`
                 );
               }
             }}
@@ -1339,6 +1568,42 @@ export default function App() {
           />
         );
       })()}
+
+      {/* Dedicated Debt Settlement Modal (waits until piece finishes hopping) */}
+      {!isAnimatingMove && gameState.phase === 'debt' && gameState.debt && debtModalOpen && (
+        <DebtModal
+          state={gameState}
+          canAct={
+            gameState.mode === 'local' ||
+            gameState.debt.debtorId === profile.id
+          }
+          onSell={(idx) =>
+            applyAction(
+              { type: 'SELL_UPGRADE', playerId: gameState.debt!.debtorId, spaceIndex: idx },
+              true
+            )
+          }
+          onMortgage={(idx) =>
+            applyAction(
+              { type: 'MORTGAGE_PROPERTY', playerId: gameState.debt!.debtorId, spaceIndex: idx },
+              true
+            )
+          }
+          onSettleDebt={() =>
+            applyAction(
+              { type: 'SETTLE_DEBT', playerId: gameState.debt!.debtorId, now: Date.now() },
+              true
+            )
+          }
+          onDeclareBankruptcy={() =>
+            applyAction(
+              { type: 'DECLARE_BANKRUPTCY', playerId: gameState.debt!.debtorId, now: Date.now() },
+              true
+            )
+          }
+          onClose={() => setDebtModalOpen(false)}
+        />
+      )}
 
       {/* 2D Title Deed Inspector Modal */}
       {selectedSpaceIndex !== null && (
@@ -1385,19 +1650,80 @@ export default function App() {
           fromPlayerId={actingPlayerId}
           toPlayerId={tradeTarget.toPlayerId}
           initialOffer={tradeTarget.initialOffer}
-          onPropose={(offer) =>
-            applyAction(
+          isMyTurn={isMyTurn}
+          isEditingQueued={tradeTarget.initialOffer?.status === 'queued'}
+          onPropose={(offer, queue) => {
+            if (tradeTarget.initialOffer?.status === 'queued') {
+              applyAction(
+                {
+                  type: 'RESPOND_TRADE',
+                  playerId: actingPlayerId,
+                  tradeId: tradeTarget.initialOffer.id,
+                  decision: 'cancel',
+                  now: Date.now(),
+                },
+                true
+              );
+            }
+            const ok = applyAction(
               {
                 type: 'PROPOSE_TRADE',
                 offer,
                 id: `tr-${Date.now()}-${Math.floor(Math.random() * 1e5)}`,
                 now: Date.now(),
+                queue,
               },
-              true
-            )
-          }
+              !queue
+            );
+            if (ok && queue) {
+              showToast('Trade queued — it will auto-send when your turn starts.');
+            }
+          }}
           onClose={() => setTradeTarget(null)}
         />
+      )}
+
+      {/* Rejoin Last Active P2P Match Modal */}
+      {rejoinCandidate && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0C0F14]/75 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Rejoin last match"
+        >
+          <div className="w-full max-w-[400px] rounded-2xl bg-[#151920] border-2 border-[#D4A14A]/80 shadow-2xl overflow-hidden text-center p-6 space-y-4">
+            <h2 className="font-display font-extrabold text-xl text-[#F2F4F7]">
+              Rejoin Last Match?
+            </h2>
+            <p className="text-xs text-[#CBD5E1] leading-relaxed">
+              Your previous room{' '}
+              <strong className="font-mono text-[#D4A14A]">#{rejoinCandidate.session.roomId}</strong>{' '}
+              is still active (Turn {rejoinCandidate.snapshot.turnNumber},{' '}
+              {rejoinCandidate.snapshot.players.length} players). Want to jump back in?
+            </p>
+            <div className="flex items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  clearActiveP2PSession();
+                  setRejoinCandidate(null);
+                }}
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#212630] border border-[#2D333D] text-[#CBD5E1] hover:text-white cursor-pointer"
+              >
+                Start Fresh
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleJoinP2P(rejoinCandidate.session.roomId, rejoinCandidate.snapshot)
+                }
+                className="px-5 py-2 rounded-lg text-xs font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] cursor-pointer"
+              >
+                Rejoin Match
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Game Over / Victory Modal */}

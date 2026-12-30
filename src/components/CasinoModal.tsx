@@ -18,7 +18,7 @@ interface CasinoModalProps {
   onSkip: () => void;
 }
 
-const BET_CHIPS = [1000, 2500, 5000, 10000, 25000];
+const BET_CHIPS = [100, 250, 500, 1000, 2500];
 
 const PIP_COORDS: Record<number, Array<[number, number]>> = {
   1: [[50, 50]],
@@ -63,7 +63,7 @@ function DieFaceIcon({ value, size = 40, highlight = false }: { value: number; s
 
 export function CasinoModal({ player, canAct, onPlay, onSkip }: CasinoModalProps) {
   const maxBet = Math.min(CASINO_MAX_BET, Math.max(0, player.cash));
-  const defaultBet = Math.min(maxBet, 5000);
+  const defaultBet = Math.min(maxBet, 500);
 
   const [picked, setPicked] = useState<number[]>([6]);
   const [bet, setBet] = useState<number>(defaultBet > 0 ? defaultBet : CASINO_MIN_BET);
@@ -104,7 +104,7 @@ export function CasinoModal({ player, canAct, onPlay, onSkip }: CasinoModalProps
   const chancePct = calculateCasinoWinChancePercent(pickCount);
   const grossPayout = calculateCasinoPayout(validBet, pickCount);
   const netProfit = Math.max(0, grossPayout - validBet);
-  const canPlayNow = canAct && !rolling && !result && validBet >= 100 && player.cash >= validBet && pickCount >= 1;
+  const canPlayNow = canAct && !rolling && !result && validBet >= 10 && player.cash >= validBet && pickCount >= 1;
 
   const handleRoll = () => {
     if (!canPlayNow) return;
@@ -140,7 +140,9 @@ export function CasinoModal({ player, canAct, onPlay, onSkip }: CasinoModalProps
                 VibePoly Casino
               </h2>
               <p className="text-[11px] text-[#E9D5FF]">
-                {player.name} · Pick 1–3 lucky numbers &amp; roll 1 die
+                {canAct
+                  ? 'Your Casino Turn · Pick 1–3 lucky numbers & roll 1 die'
+                  : `${player.name} is at the Casino`}
               </p>
             </div>
           </div>
@@ -260,14 +262,14 @@ export function CasinoModal({ player, canAct, onPlay, onSkip }: CasinoModalProps
                     );
                   })}
                 </div>
-                {maxBet >= 1000 && (
+                {maxBet >= 100 && (
                   <div className="flex items-center gap-2 pt-0.5">
                     <input
                       type="range"
-                      min={1000}
-                      max={Math.max(1000, maxBet)}
-                      step={500}
-                      value={validBet || 1000}
+                      min={100}
+                      max={Math.max(100, maxBet)}
+                      step={50}
+                      value={validBet || 100}
                       disabled={rolling}
                       aria-label="Casino wager amount"
                       onChange={(e) => setBet(Number(e.target.value))}
@@ -326,7 +328,7 @@ export function CasinoModal({ player, canAct, onPlay, onSkip }: CasinoModalProps
                   </>
                 )}
               </div>
-              {player.cash < 100 && (
+              {player.cash < 10 && (
                 <p className="text-center text-[11px] text-[#FCA5A5]">
                   Not enough cash to place a bet — click Skip to continue.
                 </p>

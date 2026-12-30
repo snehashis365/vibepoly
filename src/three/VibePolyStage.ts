@@ -22,6 +22,7 @@ import { detectSoftwareWebGL, resolveTierSettings, type TierSettings } from './t
 interface StageCallbacks {
   onSelectSpace: (spaceIndex: number) => void;
   onWebGLContextLost?: () => void;
+  onMovementComplete?: () => void;
 }
 
 interface HopAnimation {
@@ -131,6 +132,7 @@ export class VibePolyStage {
   private hopQueue: HopAnimation[] = [];
   private hopDelayTimer = 0;
   private pendingFollowCam = false;
+  private movementInFlight = false;
   private activeBeacon: THREE.Group;
   private activeBeaconRingMat: THREE.MeshBasicMaterial;
   private activeBeaconArrow: THREE.Mesh;
@@ -609,6 +611,7 @@ export class VibePolyStage {
   }
 
   public setTitleOrbit(enabled: boolean) {
+    if (this.titleOrbitEnabled === enabled) return;
     this.titleOrbitEnabled = enabled;
     if (!enabled) {
       this.setCameraPreset('overview');
@@ -631,13 +634,14 @@ export class VibePolyStage {
     this.requestRender();
   }
 
-  public setCameraPreset(preset: CameraPreset) {
+  public setCameraPreset(preset: CameraPreset, immediate = false) {
     this.activePreset = preset;
     this.titleOrbitEnabled = false;
     if (preset === 'topdown') {
+      // Straight overhead Bird's-Eye framing all 40 spaces unobstructed inside sidebars & above bottom dock
       this.cameraGoal = {
-        position: new THREE.Vector3(0, 38, 0.5),
-        target: new THREE.Vector3(0, 0.5, 0),
+        position: new THREE.Vector3(0, 42, 0.8),
+        target: new THREE.Vector3(0, 0.4, 0.4),
       };
     } else if (preset === 'dice') {
       this.cameraGoal = {
@@ -665,6 +669,12 @@ export class VibePolyStage {
         position: new THREE.Vector3(0, 32, 26.5),
         target: new THREE.Vector3(0, 0.2, 0.4),
       };
+    }
+    if (immediate && this.cameraGoal) {
+      this.camera.position.copy(this.cameraGoal.position);
+      this.controls.target.copy(this.cameraGoal.target);
+      this.controls.update();
+      this.cameraGoal = null;
     }
     this.requestRender();
   }
@@ -775,11 +785,13 @@ export class VibePolyStage {
     for (const ev of events) {
       if (ev.type === 'DICE_ROLLED') {
         sawDiceRoll = true;
+        this.movementInFlight = true;
         this.startDiceAnimation(ev.die1, ev.die2, ev.animSeed);
         this.hopDelayTimer = Math.max(this.hopDelayTimer, DICE_SETTLE_PAUSE);
       } else if (ev.type === 'TOKEN_MOVED') {
         const waypoints = ev.path.map((idx) => this.findPlayerSlot(state, ev.playerId, idx));
         if (waypoints.length > 0) {
+          this.movementInFlight = true;
           this.hopQueue.push({
             playerId: ev.playerId,
             waypoints,
@@ -1158,6 +1170,12 @@ export class VibePolyStage {
         this.updateActiveBeacon();
         active = true;
       }
+    }
+
+    // Fire movement-complete callback once dice tumble, settle pause, and every token hop finish
+    if (this.movementInFlight && !this.diceAnim && this.hopDelayTimer <= 0 && this.hopQueue.length === 0) {
+      this.movementInFlight = false;
+      this.callbacks.onMovementComplete?.();
     }
 
     // Expanding sonar blip ring animation

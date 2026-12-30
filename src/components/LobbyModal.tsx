@@ -20,6 +20,9 @@ import {
 } from '../game/boardData';
 import { BOT_NAME_POOL } from '../game/bot';
 import {
+  DEFAULT_AUCTION_DURATION_SEC,
+  DEFAULT_MAX_TRADE_GAP,
+  DEFAULT_MORTGAGE_EXPIRY_TURNS,
   formatMoney,
   getTakenLobbyClaims,
   normalizeLobbyName,
@@ -231,7 +234,7 @@ export function LobbyModal({
               VibePoly <span className="text-[#D4A14A]">3D</span>
             </h1>
             <p className="text-xs text-[#9DA5B4]">
-              India Edition · ₹ · Serverless P2P, Bots &amp; Local Pass-and-Play · 2–8 Players
+              Serverless P2P, Bots &amp; Local Pass-and-Play · 2–8 Players
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -771,7 +774,7 @@ export function LobbyModal({
               </div>
             </div>
 
-            <div className="space-y-3 bg-[#1B2029] p-4 rounded-xl border border-[#2D333D]">
+            <div className="space-y-2.5 bg-[#1B2029] p-3.5 rounded-xl border border-[#2D333D]">
               <div className="space-y-1">
                 <div className="flex justify-between text-xs">
                   <span className="text-[#9DA5B4]">Starting Cash</span>
@@ -781,9 +784,9 @@ export function LobbyModal({
                 </div>
                 <input
                   type="range"
-                  min={100000}
-                  max={500000}
-                  step={10000}
+                  min={10000}
+                  max={50000}
+                  step={1000}
                   disabled={!isHost}
                   value={activeRules.startingCash}
                   onChange={(e) => patchRule({ startingCash: Number(e.target.value) })}
@@ -800,9 +803,9 @@ export function LobbyModal({
                 </div>
                 <input
                   type="range"
-                  min={10000}
-                  max={50000}
-                  step={2500}
+                  min={1000}
+                  max={5000}
+                  step={250}
                   disabled={!isHost}
                   value={activeRules.paydaySalary}
                   onChange={(e) => patchRule({ paydaySalary: Number(e.target.value) })}
@@ -810,50 +813,114 @@ export function LobbyModal({
                 />
               </div>
 
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs">
-                  <span className="text-[#9DA5B4]">Auction Starting Price</span>
-                  <span className="font-mono font-bold tabular-nums">
-                    {activeRules.auctionStartPercent ?? 10}% of list
-                  </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-[#9DA5B4]">Auction Start</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {activeRules.auctionStartPercent ?? 10}%
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      step={10}
+                      disabled={!isHost}
+                      aria-label="Auction starting price percentage"
+                      value={activeRules.auctionStartPercent ?? 10}
+                      onChange={(e) => patchRule({ auctionStartPercent: Number(e.target.value) })}
+                      className="vp-slider flex-1"
+                    />
+                    <select
+                      aria-label="Select auction start percent"
+                      disabled={!isHost}
+                      value={activeRules.auctionStartPercent ?? 10}
+                      onChange={(e) => patchRule({ auctionStartPercent: Number(e.target.value) })}
+                      className="bg-[#151920] border border-[#2D333D] rounded px-1 py-0.5 text-[10px] font-mono text-[#F2F4F7]"
+                    >
+                      {AUCTION_PERCENTS.map((pct) => (
+                        <option key={pct} value={pct}>
+                          {pct}%
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-[#9DA5B4]">Auction Time</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {activeRules.auctionDurationSec ?? DEFAULT_AUCTION_DURATION_SEC}s
+                    </span>
+                  </div>
                   <input
                     type="range"
                     min={10}
-                    max={100}
-                    step={10}
+                    max={30}
+                    step={5}
                     disabled={!isHost}
-                    aria-label="Auction starting price percentage"
-                    value={activeRules.auctionStartPercent ?? 10}
-                    onChange={(e) => patchRule({ auctionStartPercent: Number(e.target.value) })}
-                    className="vp-slider flex-1"
+                    aria-label="Auction time limit seconds"
+                    value={activeRules.auctionDurationSec ?? DEFAULT_AUCTION_DURATION_SEC}
+                    onChange={(e) => patchRule({ auctionDurationSec: Number(e.target.value) })}
+                    className="vp-slider w-full"
                   />
-                  <select
-                    aria-label="Select auction start percent"
-                    disabled={!isHost}
-                    value={activeRules.auctionStartPercent ?? 10}
-                    onChange={(e) => patchRule({ auctionStartPercent: Number(e.target.value) })}
-                    className="bg-[#151920] border border-[#2D333D] rounded px-1.5 py-0.5 text-[11px] font-mono text-[#F2F4F7]"
-                  >
-                    {AUCTION_PERCENTS.map((pct) => (
-                      <option key={pct} value={pct}>
-                        {pct}%
-                      </option>
-                    ))}
-                  </select>
                 </div>
               </div>
 
-              <div className="space-y-2 pt-1 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-[#9DA5B4]">Max Trade Gap</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {formatMoney(activeRules.maxTradeValueGap ?? DEFAULT_MAX_TRADE_GAP)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={25000}
+                    step={500}
+                    disabled={!isHost}
+                    aria-label="Max trade value gap"
+                    value={activeRules.maxTradeValueGap ?? DEFAULT_MAX_TRADE_GAP}
+                    onChange={(e) => patchRule({ maxTradeValueGap: Number(e.target.value) })}
+                    className="vp-slider w-full"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-[#9DA5B4]">Mortgage Expiry</span>
+                    <span className="font-mono font-bold tabular-nums">
+                      {activeRules.mortgageExpiryTurns ?? DEFAULT_MORTGAGE_EXPIRY_TURNS} turns
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={4}
+                    max={16}
+                    step={1}
+                    disabled={!isHost}
+                    aria-label="Mortgage expiry turns"
+                    value={activeRules.mortgageExpiryTurns ?? DEFAULT_MORTGAGE_EXPIRY_TURNS}
+                    onChange={(e) => patchRule({ mortgageExpiryTurns: Number(e.target.value) })}
+                    className="vp-slider w-full"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-1 text-[11px]">
                 {(
                   [
-                    ['doublePaydayExact', '2× Salary on exact Payday landing'],
-                    ['cashbackJackpot', 'Casino tax jackpot pot'],
-                    ['auctionsEnabled', 'Mandatory 15s live auctions'],
-                    ['evenBuildRule', 'Even-build rule across color sets'],
-                    ['allowMultipleBuildsPerTurn', 'Build multiple times per turn'],
-                    ['taxAuditRent', 'Collect rent while in Jail'],
+                    ['doublePaydayExact', '2× Payday exact'],
+                    ['cashbackJackpot', 'Casino jackpot pot'],
+                    ['auctionsEnabled', 'Mandatory auctions'],
+                    ['evenBuildRule', 'Even-build rule'],
+                    ['allowMultipleBuildsPerTurn', 'Multi-build per turn'],
+                    ['taxAuditRent', 'Collect rent in Jail'],
                   ] as const
                 ).map(([key, label]) => (
                   <label key={key} className="flex items-center justify-between gap-2 cursor-pointer">
@@ -863,7 +930,7 @@ export function LobbyModal({
                       disabled={!isHost}
                       checked={activeRules[key]}
                       onChange={(e) => patchRule({ [key]: e.target.checked })}
-                      className="accent-[#D4A14A] w-4 h-4"
+                      className="accent-[#D4A14A] w-3.5 h-3.5"
                     />
                   </label>
                 ))}

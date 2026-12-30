@@ -4,6 +4,15 @@ import type { GameState, GraphicsTier, LocalProfile } from '../game/types';
 const PROFILE_KEY = 'vibepoly_profile_v1';
 const SNAPSHOT_KEY = 'vibepoly_snapshot_v1';
 const QUALITY_KEY = 'vibepoly_quality_v1';
+const ACTIVE_SESSION_KEY = 'vibepoly_active_p2p_v1';
+
+export interface ActiveP2PSession {
+  roomId: string;
+  playerId: string;
+  playerName: string;
+  turnNumber: number;
+  savedAt: number;
+}
 
 function randomId(): string {
   const bytes = new Uint8Array(8);
@@ -90,6 +99,40 @@ export function loadGameSnapshot(expectedRoomId?: string): GameState | null {
 export function clearGameSnapshot(): void {
   try {
     localStorage.removeItem(SNAPSHOT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function saveActiveP2PSession(session: ActiveP2PSession): void {
+  try {
+    localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadActiveP2PSession(): ActiveP2PSession | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveP2PSession>;
+    if (!parsed || !parsed.roomId || !parsed.playerId) return null;
+    return {
+      roomId: parsed.roomId,
+      playerId: parsed.playerId,
+      playerName: parsed.playerName || 'Player',
+      turnNumber: typeof parsed.turnNumber === 'number' ? parsed.turnNumber : 1,
+      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearActiveP2PSession(): void {
+  try {
+    localStorage.removeItem(ACTIVE_SESSION_KEY);
   } catch {
     // ignore
   }

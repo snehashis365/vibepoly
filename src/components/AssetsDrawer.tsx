@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
 import { GROUP_COLORS, GROUP_LABELS } from '../game/boardData';
 import {
   calculateNetWorth,
@@ -7,6 +7,7 @@ import {
   canSellOnSpace,
   canUnmortgageSpace,
   formatMoney,
+  getCategoryRivals,
   getDebtResolutionSuggestions,
   getUnmortgageCost,
 } from '../game/rules';
@@ -23,6 +24,7 @@ interface AssetsDrawerProps {
   onSell: (spaceIndex: number) => void;
   onMortgage: (spaceIndex: number) => void;
   onUnmortgage: (spaceIndex: number) => void;
+  onOpenTrade?: (opponentId: string) => void;
 }
 
 const GROUP_ORDER: PropertyGroup[] = [
@@ -46,6 +48,7 @@ export function AssetsDrawer({
   onSell,
   onMortgage,
   onUnmortgage,
+  onOpenTrade,
 }: AssetsDrawerProps) {
   const player = playerId ? state.players.find((p) => p.id === playerId) : null;
   const isDebtMode = state.phase === 'debt' && state.debt?.debtorId === playerId;
@@ -161,18 +164,42 @@ export function AssetsDrawer({
                   ? 'Courier Services'
                   : GROUP_LABELS[groupKey as PropertyGroup];
 
+            const rivals = playerId ? getCategoryRivals(state, playerId, groupKey) : [];
+
             return (
               <div key={groupKey} className="space-y-1.5">
                 <div className="flex items-center gap-2 text-[10px] font-semibold text-[#9DA5B4] uppercase tracking-wider">
                   <span className="w-2.5 h-2.5 rounded-[2px] shrink-0" style={{ backgroundColor: color }} />
                   <span className="truncate">{label}</span>
                 </div>
+                {rivals.length > 0 && onOpenTrade && (
+                  <div className="flex flex-wrap gap-1 pb-0.5">
+                    {rivals.map((rival) => (
+                      <button
+                        key={rival.ownerId}
+                        type="button"
+                        onClick={() => onOpenTrade(rival.ownerId)}
+                        title={`Trade with ${rival.ownerName} (${rival.spaceNames.join(', ')})`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#1E293B] border border-[#3B82F6]/40 text-[10px] text-[#93C5FD] hover:border-[#D4A14A] hover:text-[#FEF3C7] cursor-pointer max-w-full"
+                      >
+                        <ArrowLeftRight className="w-2.5 h-2.5 shrink-0" />
+                        <span className="truncate">
+                          {rival.ownerName} ({rival.spaceNames.length})
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {list.map((space) => {
                   const buildCheck = playerId ? canBuildOnSpace(state, playerId, space.index) : { ok: false };
                   const sellCheck = playerId ? canSellOnSpace(state, playerId, space.index) : { ok: false };
                   const mortCheck = playerId ? canMortgageSpace(state, playerId, space.index) : { ok: false };
                   const unmortCheck = playerId ? canUnmortgageSpace(state, playerId, space.index) : { ok: false };
                   const isHighlighted = sellableSet.has(space.index) || mortSet.has(space.index);
+                  const turnsLeft =
+                    space.mortgaged && typeof space.mortgageTurnsLeft === 'number'
+                      ? space.mortgageTurnsLeft
+                      : null;
 
                   return (
                     <div
@@ -181,7 +208,7 @@ export function AssetsDrawer({
                         isHighlighted
                           ? 'bg-[#78350F]/25 border-[#F59E0B]'
                           : 'bg-[#1D222C] border-[#2D333D]'
-                      } ${space.mortgaged ? 'opacity-65' : ''}`}
+                      } ${space.mortgaged ? 'opacity-80' : ''}`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <button
@@ -192,9 +219,21 @@ export function AssetsDrawer({
                           <BrandLogo spaceIndex={space.index} size={22} />
                           <div className="min-w-0 flex-1">
                             <div className="text-xs font-semibold truncate">{space.name}</div>
-                            <div className="text-[10px] text-[#9DA5B4] font-mono tabular-nums">
+                            <div
+                              className={`text-[10px] font-mono tabular-nums ${
+                                turnsLeft !== null && turnsLeft <= 1
+                                  ? 'text-[#FCA5A5] font-bold'
+                                  : turnsLeft !== null && turnsLeft <= 3
+                                    ? 'text-[#FCD34D] font-bold'
+                                    : 'text-[#9DA5B4]'
+                              }`}
+                            >
                               {space.mortgaged
-                                ? 'Mortgaged'
+                                ? turnsLeft === null
+                                  ? 'Mortgaged'
+                                  : turnsLeft <= 1
+                                    ? 'Final turn!'
+                                    : `Mortgaged · ${turnsLeft}t left`
                                 : space.level === 5
                                   ? 'Global HQ'
                                   : space.level > 0

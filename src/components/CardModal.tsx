@@ -1,24 +1,29 @@
-import type { ActiveCardDisplay } from '../game/types';
+import { formatActiveCardForViewer } from '../game/rules';
+import type { ActiveCardDisplay, PlayerState } from '../game/types';
 import { SpecialTileArt } from './SpecialTileArt';
 
 interface CardModalProps {
   activeCard: ActiveCardDisplay;
+  viewerPlayerId: string;
+  players: PlayerState[];
   onDismiss: () => void;
 }
 
-export function CardModal({ activeCard, onDismiss }: CardModalProps) {
+export function CardModal({ activeCard, viewerPlayerId, players, onDismiss }: CardModalProps) {
   const isNews = activeCard.card.deck === 'market_news';
   const accent = isNews ? '#EA580C' : '#0D9488';
+  const view = formatActiveCardForViewer(activeCard, viewerPlayerId, players);
+  const isPositive = Boolean(view.personalNote?.startsWith('+'));
 
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-[#0C0F14]/65 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={activeCard.card.title}
+      aria-label={view.headline}
     >
       <div
-        className="w-full max-w-[380px] rounded-2xl bg-[#FFFDF7] text-[#181B22] border-2 shadow-2xl overflow-hidden"
+        className="w-full max-w-[390px] rounded-2xl bg-[#FFFDF7] text-[#181B22] border-2 shadow-2xl overflow-hidden"
         style={{ borderColor: accent }}
       >
         <div
@@ -37,11 +42,22 @@ export function CardModal({ activeCard, onDismiss }: CardModalProps) {
             </div>
           </div>
           <h3 className="font-display font-extrabold text-xl text-[#181B22] leading-snug">
-            {activeCard.card.title}
+            {view.headline}
           </h3>
           <p className="text-sm text-[#475569] leading-relaxed">
-            {activeCard.card.description}
+            {view.message}
           </p>
+          {view.personalNote && (
+            <div
+              className={`inline-flex items-center px-3 py-1 rounded-full font-mono text-xs font-extrabold ${
+                isPositive
+                  ? 'bg-[#DCFCE7] text-[#166534] border border-[#86EFAC]'
+                  : 'bg-[#FEE2E2] text-[#991B1B] border border-[#FCA5A5]'
+              }`}
+            >
+              {view.personalNote}
+            </div>
+          )}
           <div className="pt-2">
             <button
               type="button"
