@@ -62,7 +62,13 @@ import {
   type EventSoundSlot,
   type MatchEventSounds,
 } from './game/soundboardData';
+import {
+  computeStateHash,
+  replayAndVerifyLog,
+  verifyRollProof,
+} from './game/stateHash';
 import type {
+  ActionEnvelope,
   BotDifficulty,
   CameraPreset,
   DisconnectPolicy,
@@ -93,6 +99,7 @@ import {
   saveGraphicsTier,
   saveLocalProfile,
   setRoomHash,
+  verifySavedSnapshot,
   type ActiveP2PSession,
 } from './services/profile';
 
@@ -260,6 +267,11 @@ export default function App() {
     session: ActiveP2PSession;
     snapshot: GameState;
   } | null>(null);
+  const [repeatOffender, setRepeatOffender] = useState<{
+    playerId: string;
+    playerName: string;
+    count: number;
+  } | null>(null);
 
   const stateRef = useRef<GameState>(gameState);
   stateRef.current = gameState;
@@ -278,6 +290,20 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const lastRollWarnRef = useRef<number | null>(null);
   const rentPopupIdRef = useRef(0);
+  const baseStateRef = useRef<GameState | null>(null);
+  const baseHashRef = useRef<string | undefined>(undefined);
+  const actionLogRef = useRef<ActionEnvelope[]>([]);
+  const peerMismatchCountsRef = useRef<Map<string, number>>(new Map());
+
+  const recordMatchStart = useCallback((startedState: GameState) => {
+    baseStateRef.current = startedState;
+    actionLogRef.current = [];
+    void computeStateHash(startedState)
+      .then((h) => {
+        baseHashRef.current = h;
+      })
+      .catch(() => {});
+  }, []);
 
   const dismissRentPopup = useCallback(() => {
     setRentPopup(null);
@@ -299,13 +325,17 @@ export default function App() {
 
   const applyAction = useCallback(
     (action: GameAction, broadcast = true) => {
-      const res = gameReducer(stateRef.current, action);
+      const prevState = stateRef.current;
+      const res = gameReducer(prevState, action);
       if (res.error) {
         if (broadcast) showToast(res.error);
         return false;
       }
       stateRef.current = res.state;
       setGameState(res.state);
+      if (action.type === 'START_GAME') {
+        recordMatchStart(res.state);
+      }
       if (action.type === 'ROLL_RESULT') {
         setDiceStatusLabel(null);
         p2pRef.current?.clearPendingRoll();
@@ -422,11 +452,11 @@ export default function App() {
       }
 
       if (broadcast && res.state.mode === 'p2p' && p2pRef.current) {
-        p2pRef.current.broadcastAction(action);
+        p2pRef.current.broadcastAction(action, prevState, res.state);
       }
       return true;
     },
-    [showToast]
+    [showToast, recordMatchStart]
   );
 
   // Mirror phase to document.body.dataset.state
@@ -792,29 +822,195 @@ export default function App() {
       stateRef.current = initialState;
       setGameState(initialState);
       setInP2PRoom(true);
+      peerMismatchCountsRef.current.clear();
+      setRepeatOffender(null);
+      if (!existingSnapshot) {
+        baseStateRef.current = null;
+        baseHashRef.current = undefined;
+        actionLogRef.current = [];
+      }
 
       const client = new P2PRoomClient(slug, profileRef.current, {
-        onAction: (action) => {
-          const prevCount = stateRef.current.players.length;
+        onAction: async (action, fromPeerId, envelope) => {
+          if (fromPeerId === 'local') {
+            applyAction(action, false);
+            return;
+          }
+
+          const cur = stateRef.current;
+          const getActorId = (): string | null => {
+            if ('playerId' in action && typeof action.playerId === 'string') return action.playerId;
+            if ('fromPlayerId' in action && typeof action.fromPlayerId === 'string') return action.fromPlayerId;
+            if ('voterPlayerId' in action && typeof action.voterPlayerId === 'string') return action.voterPlayerId;
+            if ('hostPlayerId' in action && typeof action.hostPlayerId === 'string') return action.hostPlayerId;
+            return null;
+          };
+          const actingId = getActorId();
+          const actor = actingId ? cur.players.find((p) => p.id === actingId) : undefined;
+          const senderPlayer = cur.players.find((p) => p.peerId === fromPeerId) ?? actor;
+
+          const rejectRemote = (reason: string) => {
+            const name = senderPlayer?.name ?? 'Peer';
+            showToast(`Rejected invalid action from ${name} (${reason}) — sent state correction`);
+            const nextCount = (peerMismatchCountsRef.current.get(fromPeerId) ?? 0) + 1;
+            peerMismatchCountsRef.current.set(fromPeerId, nextCount);
+            if (nextCount >= 3 && senderPlayer && !senderPlayer.isBot) {
+              setRepeatOffender({
+                playerId: senderPlayer.id,
+                playerName: senderPlayer.name,
+                count: nextCount,
+              });
+            }
+            client.sendReject(fromPeerId, reason);
+          };
+
+          // 1. Validate sender seat ownership in live match
+          if (
+            cur.phase !== 'lobby' &&
+            actingId &&
+            action.type !== 'RECONNECT_PLAYER' &&
+            action.type !== 'SET_PEER_STATUS'
+          ) {
+            if (actor) {
+              if (actor.isBot || isBotProxiedPlayer(cur, actor)) {
+                const host = cur.players.find((p) => p.isHost);
+                if (host?.peerId && host.peerId !== fromPeerId) {
+                  rejectRemote('Only host can act for bot/proxied seat');
+                  return;
+                }
+              } else if (actor.peerId && actor.peerId !== fromPeerId) {
+                rejectRemote('Spoofed playerId for peer');
+                return;
+              }
+            }
+          }
+
+          // 2. Verify prevHash in live match
+          if (cur.phase !== 'lobby' && action.type !== 'RECONNECT_PLAYER') {
+            if (!envelope || !envelope.prevHash || !envelope.nextHash) {
+              rejectRemote('Missing action hash envelope');
+              return;
+            }
+            const localHash = await computeStateHash(cur);
+            if (envelope.prevHash !== localHash) {
+              rejectRemote('prevHash mismatch');
+              return;
+            }
+          }
+
+          // 3. Verify Commit-Reveal dice proof on ROLL_RESULT
+          if (action.type === 'ROLL_RESULT') {
+            if (!action.proof) {
+              rejectRemote('Missing commit-reveal dice proof');
+              return;
+            }
+            const proofCheck = await verifyRollProof(
+              action.proof,
+              action.die1,
+              action.die2,
+              action.animSeed
+            );
+            if (!proofCheck.ok) {
+              rejectRemote(proofCheck.reason ?? 'Forged dice proof');
+              return;
+            }
+          }
+
+          // 4. Run pure reducer and never silently drop errors
+          const checkRes = gameReducer(cur, action);
+          if (checkRes.error) {
+            rejectRemote(checkRes.error);
+            return;
+          }
+
+          // 5. Verify post-action nextHash in live match
+          if (cur.phase !== 'lobby' && action.type !== 'RECONNECT_PLAYER' && envelope) {
+            const localNextHash = await computeStateHash(checkRes.state);
+            if (localNextHash !== envelope.nextHash) {
+              rejectRemote('nextHash mismatch');
+              return;
+            }
+          }
+
+          // 6. Apply verified action
+          const prevCount = cur.players.length;
           const ok = applyAction(action, false);
-          if (ok && stateRef.current.phase === 'lobby') {
-            reconcileOwnProfileFromState(stateRef.current);
-            if (action.type === 'JOIN_LOBBY' && stateRef.current.players.length > prevCount) {
-              showToast(`${action.player.name} joined the lobby.`);
+          if (ok) {
+            if (action.type === 'START_GAME') {
+              recordMatchStart(stateRef.current);
+            } else if (envelope && envelope.prevHash && stateRef.current.phase !== 'lobby') {
+              actionLogRef.current.push(envelope);
+            }
+            if (stateRef.current.phase === 'lobby') {
+              reconcileOwnProfileFromState(stateRef.current);
+              if (action.type === 'JOIN_LOBBY' && stateRef.current.players.length > prevCount) {
+                showToast(`${action.player.name} joined the lobby.`);
+              }
             }
           }
         },
-        onSyncState: (synced) => {
-          const prevCount = stateRef.current.players.length;
-          stateRef.current = synced;
-          setGameState(synced);
-          reconcileOwnProfileFromState(synced);
-          if (synced.phase !== 'lobby') {
-            saveGameSnapshot(synced);
-            showToast(`Synced live match (v${synced.stateVersion}).`);
-          } else if (synced.players.length > prevCount) {
-            showToast(`Lobby synced — ${synced.players.length} players in room.`);
+        onEnvelopeSent: (env) => {
+          if (stateRef.current.phase !== 'lobby') {
+            actionLogRef.current.push(env);
           }
+        },
+        onGetSyncPayload: () => ({
+          state: stateRef.current,
+          baseState: baseStateRef.current,
+          actionLog: actionLogRef.current,
+          baseHash: baseHashRef.current,
+        }),
+        onSyncState: (synced, fromPeerId) => {
+          const prev = stateRef.current;
+          const prevCount = prev.players.length;
+          void (async () => {
+            const wasLive = prev.phase !== 'lobby' && synced.phase !== 'lobby';
+            const prevHash = wasLive ? await computeStateHash(prev) : '';
+            const nextHash = wasLive ? await computeStateHash(synced) : '';
+            stateRef.current = synced;
+            setGameState(synced);
+            reconcileOwnProfileFromState(synced);
+            if (synced.phase !== 'lobby') {
+              saveGameSnapshot(synced);
+              if (wasLive && prevHash !== nextHash && fromPeerId === 'majority') {
+                showToast(`Local state did not match the room — reverted to v${synced.stateVersion}`);
+              } else {
+                showToast(`Synced live match (v${synced.stateVersion}).`);
+              }
+            } else if (synced.players.length > prevCount) {
+              showToast(`Lobby synced — ${synced.players.length} players in room.`);
+            }
+          })();
+        },
+        onSyncReject: (notice) => {
+          void (async () => {
+            if (notice.baseState && Array.isArray(notice.actionLog)) {
+              const replay = await replayAndVerifyLog(
+                notice.baseState,
+                notice.actionLog,
+                notice.stateHash
+              );
+              if (replay.ok) {
+                const localHash = await computeStateHash(stateRef.current);
+                if (replay.finalHash !== localHash) {
+                  baseStateRef.current = notice.baseState;
+                  baseHashRef.current = await computeStateHash(notice.baseState);
+                  actionLogRef.current = [...notice.actionLog];
+                  stateRef.current = replay.finalState;
+                  setGameState(replay.finalState);
+                  saveGameSnapshot(replay.finalState);
+                  showToast(
+                    `Local state did not match the room — reverted to v${replay.finalState.stateVersion}`
+                  );
+                }
+                return;
+              }
+            }
+            client.requestMajoritySync();
+          })();
+        },
+        onSyncWarning: (message) => {
+          showToast(message);
         },
         onGetCurrentState: () => stateRef.current,
         onPeerJoin: () => {
@@ -888,14 +1084,19 @@ export default function App() {
               true
             );
           }
-          showToast(`Rejoined room #${slug}!`);
+          const intact = await verifySavedSnapshot(existingSnapshot);
+          if (!intact) {
+            showToast('Saved local snapshot failed integrity check — syncing with room...');
+          } else {
+            showToast(`Rejoined room #${slug}!`);
+          }
         }
         client.requestMajoritySync();
       } catch {
         showToast('Could not reach WebRTC relay. You can still play Local Pass-and-Play.');
       }
     },
-    [applyAction, reconcileOwnProfileFromState, showToast]
+    [applyAction, reconcileOwnProfileFromState, showToast, recordMatchStart]
   );
 
   const handleAddBotP2P = useCallback(
@@ -2169,6 +2370,65 @@ export default function App() {
         onPlaySound={handlePlaySoundboard}
         lastPlayedBanner={lastSoundBanner}
       />
+
+      {/* Repeat-offender integrity warning (host vote trigger) */}
+      {repeatOffender && gameState.phase !== 'lobby' && gameState.phase !== 'game_over' && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-3 py-2 rounded-xl bg-[#7F1D1D]/95 border border-[#FCA5A5]/40 text-xs text-[#FEE2E2] shadow-xl">
+          <span>
+            <strong>{repeatOffender.playerName}</strong> sent {repeatOffender.count} invalid actions.
+          </span>
+          {isHostClient && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  applyAction(
+                    {
+                      type: 'PROPOSE_DISCONNECT_POLICY',
+                      hostPlayerId: profile.id,
+                      targetPlayerId: repeatOffender.playerId,
+                      proposedPolicy: 'skip',
+                      now: Date.now(),
+                    },
+                    true
+                  );
+                  setRepeatOffender(null);
+                }}
+                className="px-2 py-1 rounded bg-[#991B1B] hover:bg-[#B91C1C] font-semibold cursor-pointer"
+              >
+                Vote Skip
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  applyAction(
+                    {
+                      type: 'PROPOSE_DISCONNECT_POLICY',
+                      hostPlayerId: profile.id,
+                      targetPlayerId: repeatOffender.playerId,
+                      proposedPolicy: 'bot_proxy',
+                      now: Date.now(),
+                    },
+                    true
+                  );
+                  setRepeatOffender(null);
+                }}
+                className="px-2 py-1 rounded bg-[#991B1B] hover:bg-[#B91C1C] font-semibold cursor-pointer"
+              >
+                Vote Bot Proxy
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setRepeatOffender(null)}
+            aria-label="Dismiss warning"
+            className="p-0.5 text-[#FCA5A5] hover:text-white cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Brief Validation / Notification Toast (desktop/tablet >= 768px, plus lobby/hudHidden fallback on mobile) */}
       {toast && (

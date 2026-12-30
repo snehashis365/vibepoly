@@ -9,7 +9,14 @@ import {
   TOKEN_OPTIONS,
 } from './boardData';
 import { gameReducer } from './reducer';
-import { deriveDiceFromSecrets, sha256Hex } from './rng';
+import { deriveDiceFromSecrets, generateHexSecret, sha256Hex } from './rng';
+import {
+  computeStateHash,
+  replayAndVerifyLog,
+  selectVerifiedMajorityState,
+  verifyRollProof,
+} from './stateHash';
+import type { ActionEnvelope, GameAction } from './types';
 import {
   decideBotAuctionAction,
   decideBotTradeResponse,
@@ -1199,4 +1206,108 @@ test('PENALTY_HIT is emitted on tax spaces but NOT on property purchases or upgr
   state.phase = 'rolling';
   const taxed = gameReducer(state, { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 1, die2: 3 });
   assert.equal(taxed.events.some((e) => e.type === 'PENALTY_HIT'), true);
+});
+
+test('computeStateHash is stable across non-canonical UI/clock fields and mutates on cash or ownership change', async () => {
+  const base = createLocalHotseatState(['Alex', 'Sam']);
+  const h1 = await computeStateHash(base);
+
+  const mutatedUi = structuredClone(base);
+  mutatedUi.eventLog.push({ id: 'log-extra', timestamp: 99999999, message: 'UI only', tone: 'neutral' });
+  mutatedUi.turnDeadline = 123456789;
+  mutatedUi.players[0].avatarDataUrl = 'data:image/jpeg;base64,AAAA';
+  mutatedUi.players[0].connectionStatus = 'reconnecting';
+  const h2 = await computeStateHash(mutatedUi);
+  assert.equal(h1, h2);
+
+  const mutatedCash = structuredClone(base);
+  mutatedCash.players[0].cash += 1;
+  assert.notEqual(await computeStateHash(mutatedCash), h1);
+
+  const mutatedOwner = structuredClone(base);
+  mutatedOwner.spaces[1].ownerId = 'local-p1';
+  assert.notEqual(await computeStateHash(mutatedOwner), h1);
+});
+
+test('replayAndVerifyLog rejects tampered cash snapshot even if stateVersion is bumped', async () => {
+  const initial = createLocalHotseatState(['Alex', 'Sam'], RULES_PRESETS.classic, 42);
+  const rollAction: GameAction = { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 1, die2: 2, now: 1000 };
+  const step1 = gameReducer(initial, rollAction);
+  assert.equal(step1.error, undefined);
+
+  const env1: ActionEnvelope = {
+    action: rollAction,
+    version: step1.state.stateVersion,
+    prevHash: await computeStateHash(initial),
+    nextHash: await computeStateHash(step1.state),
+  };
+
+  const tampered = structuredClone(step1.state);
+  tampered.players[0].cash += 50000;
+  tampered.stateVersion += 10;
+  const tamperedHash = await computeStateHash(tampered);
+
+  const res = await replayAndVerifyLog(initial, [env1], tamperedHash);
+  assert.equal(res.ok, false);
+  assert.match(res.reason ?? '', /Final state hash mismatch/);
+});
+
+test('verifyRollProof rejects forged dice values that do not match commit-reveal secrets', async () => {
+  const s1 = generateHexSecret();
+  const s2 = generateHexSecret();
+  const commits = {
+    p1: await sha256Hex(s1),
+    p2: await sha256Hex(s2),
+  };
+  const reveals = { p1: s1, p2: s2 };
+  const derived = await deriveDiceFromSecrets([s1, s2]);
+
+  const valid = await verifyRollProof({ commits, reveals }, derived.die1, derived.die2, derived.animSeed);
+  assert.equal(valid.ok, true);
+
+  const forgedDie1 = (derived.die1 % 6) + 1;
+  const forged = await verifyRollProof({ commits, reveals }, forgedDie1, derived.die2, derived.animSeed);
+  assert.equal(forged.ok, false);
+});
+
+test('selectVerifiedMajorityState prevents 1 tampered snapshot from overwriting 1 honest peer in 2P', async () => {
+  const honest = createLocalHotseatState(['Alex', 'Sam'], RULES_PRESETS.classic, 99);
+  const cheater = structuredClone(honest);
+  cheater.players[1].cash = 999999;
+  cheater.stateVersion = honest.stateVersion + 50;
+
+  const decision = await selectVerifiedMajorityState(honest, [
+    {
+      state: cheater,
+      stateHash: await computeStateHash(cheater),
+      fromPeerId: 'peer-cheater',
+    },
+  ]);
+  assert.equal(decision.chosenState, null);
+});
+
+test('end-to-end deterministic replay of a short multi-turn sequence succeeds', async () => {
+  const initial = createLocalHotseatState(['Alex', 'Sam'], RULES_PRESETS.classic, 777);
+  const actions: GameAction[] = [
+    { type: 'ROLL_RESULT', playerId: 'local-p1', die1: 1, die2: 2, now: 1000 }, // lands on space 3 (Blinkit)
+    { type: 'BUY_PROPERTY', playerId: 'local-p1', spaceIndex: 3, now: 1100 }, // auto-ends turn to local-p2
+    { type: 'ROLL_RESULT', playerId: 'local-p2', die1: 1, die2: 3, now: 1300 }, // lands on space 4 (Tax)
+  ];
+
+  const log: ActionEnvelope[] = [];
+  let cur = initial;
+  for (const action of actions) {
+    const prevHash = await computeStateHash(cur);
+    const res = gameReducer(cur, action);
+    assert.equal(res.error, undefined);
+    const nextHash = await computeStateHash(res.state);
+    log.push({ action, version: res.state.stateVersion, prevHash, nextHash });
+    cur = res.state;
+  }
+
+  const expectedHash = await computeStateHash(cur);
+  const replay = await replayAndVerifyLog(initial, log, expectedHash);
+  assert.equal(replay.ok, true);
+  assert.equal(replay.finalHash, expectedHash);
+  assert.equal(replay.finalState.spaces[3].ownerId, 'local-p1');
 });

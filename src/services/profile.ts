@@ -1,10 +1,13 @@
 import { PLAYER_ACCENT_COLORS, TOKEN_OPTIONS } from '../game/boardData';
+import { computeStateHash } from '../game/stateHash';
 import type { GameState, GraphicsTier, LocalProfile } from '../game/types';
 
 const PROFILE_KEY = 'vibepoly_profile_v1';
 const SNAPSHOT_KEY = 'vibepoly_snapshot_v1';
+const SNAPSHOT_HASH_KEY = 'vibepoly_snapshot_hash_v1';
 const QUALITY_KEY = 'vibepoly_quality_v1';
 const ACTIVE_SESSION_KEY = 'vibepoly_active_p2p_v1';
+let snapshotSaveSeq = 0;
 
 export interface ActiveP2PSession {
   roomId: string;
@@ -76,10 +79,32 @@ export function saveGraphicsTier(tier: GraphicsTier): void {
 }
 
 export function saveGameSnapshot(state: GameState): void {
+  const seq = ++snapshotSaveSeq;
   try {
     localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(state));
   } catch {
     // ignore
+  }
+  void computeStateHash(state)
+    .then((hash) => {
+      if (seq !== snapshotSaveSeq) return;
+      try {
+        localStorage.setItem(SNAPSHOT_HASH_KEY, hash);
+      } catch {
+        // ignore
+      }
+    })
+    .catch(() => {});
+}
+
+export async function verifySavedSnapshot(state: GameState): Promise<boolean> {
+  try {
+    const storedHash = localStorage.getItem(SNAPSHOT_HASH_KEY);
+    if (!storedHash) return true; // Legacy snapshot without companion hash
+    const actual = await computeStateHash(state);
+    return actual === storedHash;
+  } catch {
+    return false;
   }
 }
 
@@ -97,8 +122,10 @@ export function loadGameSnapshot(expectedRoomId?: string): GameState | null {
 }
 
 export function clearGameSnapshot(): void {
+  snapshotSaveSeq += 1;
   try {
     localStorage.removeItem(SNAPSHOT_KEY);
+    localStorage.removeItem(SNAPSHOT_HASH_KEY);
   } catch {
     // ignore
   }

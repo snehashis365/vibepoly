@@ -1550,7 +1550,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
         startedByPlayerId: host.id,
         votes: { [host.id]: action.proposedPolicy },
         eligibleVoterIds: eligible,
-        createdAt: action.now ?? Date.now(),
+        createdAt: action.now ?? state.actionSeq,
       };
       pushLog(
         state,
@@ -1667,7 +1667,7 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
         won,
         payout,
         netDelta,
-        timestamp: action.now ?? Date.now(),
+        timestamp: action.now ?? state.actionSeq,
       };
       events.push({ type: 'CASH_CHANGE', playerId: player.id, delta: netDelta });
       events.push({ type: 'CASINO_RESOLVED', playerId: player.id, rolledDie, won, netDelta });

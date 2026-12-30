@@ -1,4 +1,4 @@
-import type { GameAction, GameState, LocalProfile } from '../game/types';
+import type { ActionEnvelope, GameAction, GameState, LocalProfile, RollProof } from '../game/types';
 
 export type JsonSafe =
   | null
@@ -8,4 +8,4 @@ export type JsonSafe =
   | JsonSafe[]
   | { [key: string]: JsonSafe };
 
-export type { GameAction, GameState, LocalProfile };
+export type { ActionEnvelope, GameAction, GameState, LocalProfile, RollProof };

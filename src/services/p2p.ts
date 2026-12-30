@@ -2,7 +2,19 @@ import { joinRoom, type Room } from 'trystero';
 import { deriveDiceFromSecrets, generateHexSecret, sha256Hex } from '../game/rng';
 import { mergeLobbyStates } from '../game/rules';
 import { isValidSoundboardClipId, SOUNDBOARD_COOLDOWN_MS } from '../game/soundboardData';
-import type { GameAction, GameState, JsonSafe, LocalProfile } from './p2pTypes';
+import {
+  computeStateHash,
+  replayAndVerifyLog,
+  selectVerifiedMajorityState,
+  type SyncCandidate,
+} from '../game/stateHash';
+import type {
+  ActionEnvelope,
+  GameAction,
+  GameState,
+  JsonSafe,
+  LocalProfile,
+} from './p2pTypes';
 
 export type P2PConnectionStatus = 'idle' | 'connecting' | 'waiting' | 'connected' | 'error';
 
@@ -13,10 +25,28 @@ export interface SoundboardBroadcast {
   ts: number;
 }
 
+export interface SyncRejectNotice {
+  reason: string;
+  state: GameState;
+  stateHash?: string;
+  baseState?: GameState;
+  actionLog?: ActionEnvelope[];
+  fromPeerId: string;
+}
+
 export interface P2PCallbacks {
-  onAction: (action: GameAction, fromPeerId: string) => void;
+  onAction: (action: GameAction, fromPeerId: string, envelope?: ActionEnvelope) => Promise<void> | void;
   onSyncState: (state: GameState, fromPeerId: string) => void;
   onGetCurrentState: () => GameState;
+  onGetSyncPayload?: () => {
+    state: GameState;
+    baseState: GameState | null;
+    actionLog: ActionEnvelope[];
+    baseHash?: string;
+  };
+  onEnvelopeSent?: (env: ActionEnvelope) => void;
+  onSyncReject?: (notice: SyncRejectNotice) => void;
+  onSyncWarning?: (message: string, fromPeerId?: string) => void;
   onPeerJoin: (peerId: string) => void;
   onPeerLeave: (peerId: string) => void;
   onStatusChange?: (status: P2PConnectionStatus, peerCount: number) => void;
@@ -36,8 +66,12 @@ interface RollPacket {
 }
 
 interface SyncPacket {
-  kind: 'request' | 'response';
+  kind: 'request' | 'response' | 'reject';
   state?: JsonSafe;
+  stateHash?: string;
+  baseState?: JsonSafe;
+  actionLog?: ActionEnvelope[];
+  reason?: string;
 }
 
 const APP_ID = 'vibepoly-3d-p2p-v1';
@@ -53,15 +87,20 @@ export class P2PRoomClient {
   private hasRevealed = false;
   private rollTimeout: number | null = null;
   private rollFallbackTimer: number | null = null;
-  private syncBuffer: GameState[] = [];
+  private syncBuffer: SyncCandidate[] = [];
   private syncTimer: number | null = null;
   private unsubscribers: Array<() => void> = [];
+  private actionSendQueue: Promise<void> = Promise.resolve();
+  private actionRecvQueue: Promise<void> = Promise.resolve();
 
   private sendActionFn: ((data: JsonSafe, target?: string) => Promise<void>) | null = null;
   private sendRollFn: ((data: JsonSafe) => Promise<void>) | null = null;
   private sendSyncFn: ((data: JsonSafe, target?: string) => Promise<void>) | null = null;
   private sendSoundFn: ((data: JsonSafe) => Promise<void>) | null = null;
   private lastSoundFromSender = new Map<string, number>();
+  private lastRejectToPeer = new Map<string, number>();
+  private lastRejectFromPeer = new Map<string, number>();
+  private lastSyncRespToPeer = new Map<string, number>();
 
   constructor(
     public readonly roomId: string,
@@ -133,8 +172,8 @@ export class P2PRoomClient {
         this.emitStatus();
         // Push both our current room snapshot AND our own JOIN_LOBBY directly to the newly opened peer
         // so two peers starting at stateVersion=1 always discover each other immediately.
+        void this.pushSyncResponse(peerId, true);
         const snap = this.callbacks.onGetCurrentState();
-        this.sendSyncFn?.({ kind: 'response', state: snap as unknown as JsonSafe }, peerId).catch(() => {});
         if (snap.phase === 'lobby') {
           const joinAction = this.buildSelfJoinAction(false);
           this.sendActionFn?.(joinAction as unknown as JsonSafe, peerId).catch(() => {});
@@ -144,7 +183,7 @@ export class P2PRoomClient {
             playerId: this.currentProfile.id,
             peerId: this.selfPeerId,
           };
-          this.sendActionFn?.(reconnectAction as unknown as JsonSafe, peerId).catch(() => {});
+          this.broadcastAction(reconnectAction, snap, snap);
         }
       }),
       room.onPeerLeave(({ peerId }) => {
@@ -152,14 +191,25 @@ export class P2PRoomClient {
         this.emitStatus();
       }),
       actionChannel.onMessage((data, ctx) => {
-        if (data && typeof data === 'object' && 'type' in data) {
-          const action = data as unknown as GameAction;
+        this.actionRecvQueue = this.actionRecvQueue.then(async () => {
+          if (!data || typeof data !== 'object') return;
+          let action: GameAction;
+          let envelope: ActionEnvelope | undefined;
+          if ('action' in data && 'prevHash' in data && 'nextHash' in data) {
+            envelope = data as unknown as ActionEnvelope;
+            action = envelope.action;
+          } else if ('type' in data) {
+            action = data as unknown as GameAction;
+          } else {
+            return;
+          }
+          if (!action || typeof action !== 'object' || !('type' in action)) return;
           // Ensure peerId is attached cleanly on remote JOIN_LOBBY announcements
           if (action.type === 'JOIN_LOBBY' && !action.player.isBot && !action.player.peerId) {
             action.player.peerId = ctx.peerId;
           }
-          this.callbacks.onAction(action, ctx.peerId);
-        }
+          await this.callbacks.onAction(action, ctx.peerId, envelope);
+        }).catch(() => {});
       }),
       rollChannel.onMessage((data) => {
         void this.handleRollPacket(data as unknown as RollPacket);
@@ -168,10 +218,22 @@ export class P2PRoomClient {
         const pkt = data as unknown as SyncPacket;
         if (!pkt) return;
         if (pkt.kind === 'request') {
-          const snap = this.callbacks.onGetCurrentState();
-          this.sendSyncFn?.({ kind: 'response', state: snap as unknown as JsonSafe }, ctx.peerId).catch(() => {});
+          void this.pushSyncResponse(ctx.peerId, false);
         } else if (pkt.kind === 'response' && pkt.state) {
-          this.handleSyncResponse(pkt.state as unknown as GameState, ctx.peerId);
+          void this.handleSyncResponse(pkt, ctx.peerId);
+        } else if (pkt.kind === 'reject' && pkt.state) {
+          const now = Date.now();
+          const prev = this.lastRejectFromPeer.get(ctx.peerId) ?? 0;
+          if (now - prev < 1500) return;
+          this.lastRejectFromPeer.set(ctx.peerId, now);
+          this.callbacks.onSyncReject?.({
+            reason: pkt.reason || 'State mismatch reported by peer',
+            state: pkt.state as unknown as GameState,
+            stateHash: pkt.stateHash,
+            baseState: pkt.baseState as unknown as GameState | undefined,
+            actionLog: pkt.actionLog,
+            fromPeerId: ctx.peerId,
+          });
         }
       }),
       soundChannel.onMessage((data, ctx) => {
@@ -208,7 +270,77 @@ export class P2PRoomClient {
     return this.room ? Object.keys(this.room.getPeers()).length : 0;
   }
 
-  broadcastAction(action: GameAction): void {
+  private async pushSyncResponse(targetPeerId: string, bypassRateLimit: boolean): Promise<void> {
+    const now = Date.now();
+    if (!bypassRateLimit) {
+      const prev = this.lastSyncRespToPeer.get(targetPeerId) ?? 0;
+      if (now - prev < 1500) return;
+    }
+    this.lastSyncRespToPeer.set(targetPeerId, now);
+
+    const payload = this.callbacks.onGetSyncPayload?.() ?? {
+      state: this.callbacks.onGetCurrentState(),
+      baseState: null,
+      actionLog: [],
+    };
+    const stateHash = await computeStateHash(payload.state);
+    this.sendSyncFn?.(
+      {
+        kind: 'response',
+        state: payload.state as unknown as JsonSafe,
+        stateHash,
+        ...(payload.baseState ? { baseState: payload.baseState as unknown as JsonSafe } : {}),
+        ...(payload.actionLog.length > 0 ? { actionLog: payload.actionLog } : {}),
+      } as unknown as JsonSafe,
+      targetPeerId
+    ).catch(() => {});
+  }
+
+  sendReject(targetPeerId: string, reason: string): void {
+    const now = Date.now();
+    const prev = this.lastRejectToPeer.get(targetPeerId) ?? 0;
+    if (now - prev < 2000) return;
+    this.lastRejectToPeer.set(targetPeerId, now);
+
+    void (async () => {
+      const payload = this.callbacks.onGetSyncPayload?.() ?? {
+        state: this.callbacks.onGetCurrentState(),
+        baseState: null,
+        actionLog: [],
+      };
+      const stateHash = await computeStateHash(payload.state);
+      await this.sendSyncFn?.(
+        {
+          kind: 'reject',
+          reason,
+          state: payload.state as unknown as JsonSafe,
+          stateHash,
+          ...(payload.baseState ? { baseState: payload.baseState as unknown as JsonSafe } : {}),
+          ...(payload.actionLog.length > 0 ? { actionLog: payload.actionLog } : {}),
+        } as unknown as JsonSafe,
+        targetPeerId
+      );
+    })().catch(() => {});
+  }
+
+  broadcastAction(action: GameAction, prevState?: GameState, nextState?: GameState): void {
+    if (prevState && nextState) {
+      this.actionSendQueue = this.actionSendQueue
+        .then(async () => {
+          const prevHash = await computeStateHash(prevState);
+          const nextHash = await computeStateHash(nextState);
+          const env: ActionEnvelope = {
+            action,
+            version: nextState.stateVersion,
+            prevHash,
+            nextHash,
+          };
+          this.callbacks.onEnvelopeSent?.(env);
+          await this.sendActionFn?.(env as unknown as JsonSafe);
+        })
+        .catch(() => {});
+      return;
+    }
     this.sendActionFn?.(action as unknown as JsonSafe).catch(() => {});
   }
 
@@ -224,7 +356,14 @@ export class P2PRoomClient {
   }
 
   broadcastLobbySnapshot(state: GameState): void {
-    this.sendSyncFn?.({ kind: 'response', state: state as unknown as JsonSafe }).catch(() => {});
+    void (async () => {
+      const stateHash = await computeStateHash(state);
+      await this.sendSyncFn?.({
+        kind: 'response',
+        state: state as unknown as JsonSafe,
+        stateHash,
+      });
+    })().catch(() => {});
   }
 
   requestMajoritySync(): void {
@@ -232,11 +371,12 @@ export class P2PRoomClient {
     if (this.syncTimer) window.clearTimeout(this.syncTimer);
     this.sendSyncFn?.({ kind: 'request' }).catch(() => {});
     this.syncTimer = window.setTimeout(() => {
-      this.applyMajoritySync();
+      void this.applyMajoritySync();
     }, 1000);
   }
 
-  private handleSyncResponse(remote: GameState, fromPeerId: string): void {
+  private async handleSyncResponse(pkt: SyncPacket, fromPeerId: string): Promise<void> {
+    const remote = pkt.state as unknown as GameState;
     if (!remote || typeof remote.stateVersion !== 'number') return;
     const local = this.callbacks.onGetCurrentState();
 
@@ -264,51 +404,59 @@ export class P2PRoomClient {
       return;
     }
 
-    // If we are still sitting in a local lobby while the remote room is already playing, adopt it!
+    const candidate: SyncCandidate = {
+      state: remote,
+      stateHash: pkt.stateHash,
+      baseState: pkt.baseState as unknown as GameState | undefined,
+      actionLog: pkt.actionLog,
+      fromPeerId,
+    };
+
+    // If we are still sitting in a local lobby while the remote room is already playing,
+    // verify the candidate before adopting it.
     if (local.phase === 'lobby' && remote.phase !== 'lobby') {
-      this.callbacks.onSyncState(remote, fromPeerId);
+      const decision = await selectVerifiedMajorityState(local, [candidate]);
+      if (decision.rejectedPeers.length > 0) {
+        this.callbacks.onSyncWarning?.(
+          `Rejected unverified live match snapshot (${decision.rejectedPeers[0].reason})`,
+          fromPeerId
+        );
+        return;
+      }
+      if (decision.chosenState) {
+        this.callbacks.onSyncState(decision.chosenState, fromPeerId);
+      }
       return;
     }
 
-    this.collectSyncResponse(remote, fromPeerId);
+    this.collectSyncResponse(candidate);
   }
 
-  private collectSyncResponse(state: GameState, fromPeerId: string): void {
-    if (!state || typeof state.stateVersion !== 'number') return;
-    this.syncBuffer.push(state);
+  private collectSyncResponse(candidate: SyncCandidate): void {
+    this.syncBuffer.push(candidate);
     const peerCount = Math.max(1, this.getConnectedPeerCount());
     if (this.syncBuffer.length >= peerCount) {
       if (this.syncTimer) {
         window.clearTimeout(this.syncTimer);
         this.syncTimer = null;
       }
-      this.applyMajoritySync(fromPeerId);
+      void this.applyMajoritySync();
     }
   }
 
-  private applyMajoritySync(fallbackPeer = 'majority'): void {
+  private async applyMajoritySync(): Promise<void> {
     if (this.syncBuffer.length === 0) return;
-    const local = this.callbacks.onGetCurrentState();
-    const counts = new Map<number, { count: number; state: GameState }>();
-    for (const s of this.syncBuffer) {
-      const entry = counts.get(s.stateVersion);
-      if (entry) entry.count += 1;
-      else counts.set(s.stateVersion, { count: 1, state: s });
-    }
-    let best: { count: number; state: GameState } | null = null;
-    for (const item of counts.values()) {
-      if (
-        !best ||
-        item.count > best.count ||
-        (item.count === best.count && item.state.stateVersion > best.state.stateVersion)
-      ) {
-        best = item;
-      }
-    }
-    if (best && best.state.stateVersion > local.stateVersion) {
-      this.callbacks.onSyncState(best.state, fallbackPeer);
-    }
+    const candidates = this.syncBuffer;
     this.syncBuffer = [];
+    const payload = this.callbacks.onGetSyncPayload?.();
+    const local = payload?.state ?? this.callbacks.onGetCurrentState();
+    const decision = await selectVerifiedMajorityState(local, candidates, payload?.baseHash);
+    for (const rej of decision.rejectedPeers) {
+      this.callbacks.onSyncWarning?.(`Rejected sync from peer (${rej.reason})`, rej.peerId);
+    }
+    if (decision.chosenState) {
+      this.callbacks.onSyncState(decision.chosenState, 'majority');
+    }
   }
 
   /** Clears any in-flight commit-reveal dice state (e.g. when ROLL_RESULT arrives). */
@@ -455,18 +603,33 @@ export class P2PRoomClient {
 
   private async finalizeRoll(rollerPlayerId: string): Promise<void> {
     if (!this.activeRollId) return;
-    const secrets =
-      this.rollReveals.size > 0
-        ? Array.from(this.rollReveals.values())
-        : this.mySecret
-          ? [this.mySecret]
-          : [generateHexSecret()];
 
+    // Capture commit-reveal maps before resetting roll state so ROLL_RESULT carries a verifiable proof
+    const commits: Record<string, string> = {};
+    const reveals: Record<string, string> = {};
+    for (const [id, hash] of this.rollCommits.entries()) {
+      commits[id] = hash;
+    }
+    for (const [id, secret] of this.rollReveals.entries()) {
+      if (commits[id]) {
+        reveals[id] = secret;
+      }
+    }
+    if (Object.keys(reveals).length === 0 && this.mySecret) {
+      const selfId = this.currentProfile.id;
+      if (!commits[selfId]) {
+        commits[selfId] = await sha256Hex(this.mySecret);
+      }
+      reveals[selfId] = this.mySecret;
+    }
+
+    const secrets = Object.values(reveals);
     this.resetRollState('');
     this.callbacks.onDicePhase?.(null);
 
     const { die1, die2, animSeed } = await deriveDiceFromSecrets(secrets);
     if (rollerPlayerId === this.currentProfile.id) {
+      const prevState = this.callbacks.onGetCurrentState();
       const action: GameAction = {
         type: 'ROLL_RESULT',
         playerId: rollerPlayerId,
@@ -474,9 +637,13 @@ export class P2PRoomClient {
         die2,
         animSeed,
         now: Date.now(),
+        proof: { commits, reveals },
       };
-      this.callbacks.onAction(action, 'local');
-      this.broadcastAction(action);
+      await this.callbacks.onAction(action, 'local');
+      const nextState = this.callbacks.onGetCurrentState();
+      if (nextState.stateVersion !== prevState.stateVersion) {
+        this.broadcastAction(action, prevState, nextState);
+      }
     }
   }
 
@@ -539,7 +706,20 @@ export async function probeRoomLive(roomId: string, timeoutMs = 2800): Promise<G
               Array.isArray(candidate.players) &&
               candidate.phase !== 'game_over'
             ) {
-              finish(candidate);
+              void (async () => {
+                if (pkt.baseState && Array.isArray(pkt.actionLog)) {
+                  const replay = await replayAndVerifyLog(
+                    pkt.baseState as unknown as GameState,
+                    pkt.actionLog,
+                    pkt.stateHash
+                  );
+                  if (!replay.ok) return;
+                } else if (pkt.stateHash) {
+                  const actual = await computeStateHash(candidate);
+                  if (actual !== pkt.stateHash) return;
+                }
+                finish(candidate);
+              })();
             }
           }
         })

@@ -45,6 +45,18 @@ export type ConnectionStatus = 'connected' | 'reconnecting' | 'offline' | 'local
 export type RulesPreset = 'classic' | 'turbo' | 'chaos' | 'custom';
 import type { EventSoundSlot, MatchEventSounds } from './soundboardData';
 
+export interface RollProof {
+  commits: Record<string, string>;
+  reveals: Record<string, string>;
+}
+
+export interface ActionEnvelope {
+  action: GameAction;
+  version: number;
+  prevHash: string;
+  nextHash: string;
+}
+
 export type GameMode = 'local' | 'p2p';
 export type BotDifficulty = 'easy' | 'medium' | 'hard';
 
@@ -319,6 +331,7 @@ export type GameAction =
       die2: number;
       animSeed?: number;
       now?: number;
+      proof?: RollProof;
     }
   | { type: 'DISMISS_CARD'; playerId: string }
   | { type: 'BUY_PROPERTY'; playerId: string; spaceIndex?: number; now?: number }
@@ -382,6 +395,7 @@ export type GameAction =
       bet: number;
       rolledDie: number;
       now?: number;
+      proof?: RollProof;
     }
   | { type: 'SKIP_CASINO'; playerId: string }
   | { type: 'SET_EVENT_SOUND'; playerId: string; slot: EventSoundSlot; soundId: string };
