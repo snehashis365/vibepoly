@@ -655,8 +655,17 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
           advanceTurn(state, 1, now);
         }
       } else if (card.kind === 'draw2') {
-        if (state.rules.allowStacking) {
-          state.pendingDraw += 2;
+        const victimIdx = nextIndex(state, 1);
+        const victim = state.players.find((p) => p.id === state.turnOrder[victimIdx]);
+        const newPending = wasStacking ? state.pendingDraw + 2 : 2;
+        const victimCanCounter = Boolean(
+          state.rules.allowStacking &&
+            victim &&
+            victim.hand.some((c) => c.kind === 'draw2' || c.kind === 'wild4')
+        );
+
+        if (victimCanCounter) {
+          state.pendingDraw = newPending;
           state.pendingDrawSource = 'draw2';
           pushEvent(
             state,
@@ -666,39 +675,56 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
               actorId: ap.id,
               actorName: ap.name,
               color: state.activeColor,
-              amount: state.pendingDraw,
+              amount: newPending,
               message: wasStacking
-                ? `${ap.name} stacked +2! Penalty is now +${state.pendingDraw}.`
+                ? `${ap.name} stacked +2! Penalty is now +${newPending}.`
                 : `${ap.name} played +2!`,
             },
             now
           );
           advanceTurn(state, 1, now);
         } else {
-          const victimIdx = nextIndex(state, 1);
-          const victim = state.players.find((p) => p.id === state.turnOrder[victimIdx]);
-          if (victim) drawCardsIntoHand(state, victim, 2);
+          if (victim) drawCardsIntoHand(state, victim, newPending);
+          state.pendingDraw = 0;
+          state.pendingDrawSource = null;
           pushEvent(
             state,
             newEvents,
             {
-              kind: 'draw2',
+              kind: wasStacking ? 'stack' : 'draw2',
               actorId: ap.id,
               actorName: ap.name,
               targetId: victim?.id,
               targetName: victim?.name,
               color: state.activeColor,
-              amount: 2,
-              message: `${ap.name} played +2! ${victim?.name ?? 'Next player'} draws 2.`,
+              amount: newPending,
+              message: `${ap.name} played +2! ${victim?.name ?? 'Next player'} draws ${newPending}.`,
             },
             now
           );
+          if (victim) {
+            pushEvent(
+              state,
+              newEvents,
+              {
+                kind: 'draw',
+                actorId: victim.id,
+                actorName: victim.name,
+                amount: newPending,
+                message: `${victim.name} couldn't counter — drew ${newPending}!`,
+              },
+              now
+            );
+          }
           advanceTurn(state, 2, now);
         }
       } else if (card.kind === 'wild4') {
         const nextVictimIdx = nextIndex(state, 1);
         const victim = state.players.find((p) => p.id === state.turnOrder[nextVictimIdx]);
         const newPending = wasStacking ? state.pendingDraw + 4 : 4;
+        const victimCanStack4 = Boolean(
+          state.rules.allowStacking && victim && victim.hand.some((c) => c.kind === 'wild4')
+        );
 
         if (!wasStacking && state.rules.allowWild4Challenge && victim) {
           state.pendingDraw = 4;
@@ -725,7 +751,7 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
             now
           );
           advanceTurn(state, 1, now);
-        } else if (state.rules.allowStacking) {
+        } else if (victimCanStack4) {
           state.pendingDraw = newPending;
           state.pendingDrawSource = 'wild4';
           pushEvent(
@@ -745,22 +771,38 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
           );
           advanceTurn(state, 1, now);
         } else {
-          if (victim) drawCardsIntoHand(state, victim, 4);
+          if (victim) drawCardsIntoHand(state, victim, newPending);
+          state.pendingDraw = 0;
+          state.pendingDrawSource = null;
           pushEvent(
             state,
             newEvents,
             {
-              kind: 'wild4',
+              kind: wasStacking ? 'stack' : 'wild4',
               actorId: ap.id,
               actorName: ap.name,
               targetId: victim?.id,
               targetName: victim?.name,
               color: state.activeColor,
-              amount: 4,
-              message: `${ap.name} played Wild +4 → ${state.activeColor.toUpperCase()}! ${victim?.name ?? ''} draws 4.`,
+              amount: newPending,
+              message: `${ap.name} played Wild +4 → ${state.activeColor.toUpperCase()}!`,
             },
             now
           );
+          if (victim) {
+            pushEvent(
+              state,
+              newEvents,
+              {
+                kind: 'draw',
+                actorId: victim.id,
+                actorName: victim.name,
+                amount: newPending,
+                message: `${victim.name} couldn't counter — drew ${newPending}!`,
+              },
+              now
+            );
+          }
           advanceTurn(state, 2, now);
         }
       } else if (card.kind === 'wild') {

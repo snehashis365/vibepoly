@@ -85,6 +85,7 @@ assert.equal(r.error, undefined);
 assert.equal(r.state.pendingDraw, 4);
 assert.equal(getActiveUnoPlayer(r.state)?.id, 'p2');
 
+const p0PreAuto = r.state.players[0].hand.length;
 r = unoReducer(r.state, {
   type: 'PLAY_CARD',
   playerId: 'p2',
@@ -92,11 +93,13 @@ r = unoReducer(r.state, {
   chosenColor: 'blue',
 });
 assert.equal(r.error, undefined);
-assert.equal(r.state.pendingDraw, 8);
+// p0 has no +4 counter -> reducer auto-deals all 8 penalty cards and skips straight to p1!
+assert.equal(r.state.pendingDraw, 0);
+assert.equal(r.state.players[0].hand.length, p0PreAuto + 8);
 assert.equal(r.state.activeColor, 'blue');
-assert.equal(getActiveUnoPlayer(r.state)?.id, 'p0');
+assert.equal(getActiveUnoPlayer(r.state)?.id, 'p1');
 
-// P0 cannot play +2 on a +4 stack
+// P0 has no counter (+2/+4) -> reducer AUTO-DEALS all 8 penalty cards immediately & skips P0!
 assert.equal(
   canPlayCard(
     { id: 'x', color: 'blue', kind: 'draw2' },
@@ -109,12 +112,75 @@ assert.equal(
   false
 );
 
-// P0 draws all 8 penalty cards
-const beforeDraw = r.state.players[0].hand.length;
-r = unoReducer(r.state, { type: 'DRAW_CARD', playerId: 'p0' });
-assert.equal(r.error, undefined);
-assert.equal(r.state.players[0].hand.length, beforeDraw + 8);
-assert.equal(r.state.pendingDraw, 0);
+// Verify auto-deal + skip when victim has NO counter
+let stAuto = makePlayingState(3, { allowStacking: true, allowWild4Challenge: true });
+stAuto.phase = 'playing';
+stAuto.activePlayerIndex = 0;
+stAuto.direction = 1;
+stAuto.pendingDraw = 0;
+stAuto.pendingDrawSource = null;
+stAuto.pendingChallenge = null;
+stAuto.activeColor = 'red';
+stAuto.discardPile = [{ id: 'top-r5a', color: 'red', kind: 'number', value: 5 }];
+stAuto.players[0].hand = [
+  { id: 'a0-d2', color: 'red', kind: 'draw2' },
+  { id: 'a0-x', color: 'blue', kind: 'number', value: 1 },
+];
+stAuto.players[1].hand = [
+  { id: 'a1-x1', color: 'green', kind: 'number', value: 2 },
+  { id: 'a1-x2', color: 'blue', kind: 'number', value: 7 },
+];
+stAuto.players[2].hand = [
+  { id: 'a2-x1', color: 'yellow', kind: 'number', value: 3 },
+];
+
+const rAuto2 = unoReducer(stAuto, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'a0-d2' });
+assert.equal(rAuto2.error, undefined);
+assert.equal(rAuto2.state.pendingDraw, 0);
+assert.equal(rAuto2.state.players[1].hand.length, 4); // 2 + 2 auto-dealt!
+assert.equal(getActiveUnoPlayer(rAuto2.state)?.id, 'p2'); // skipped straight past p1!
+assert.equal(rAuto2.newEvents.some((e) => e.kind === 'draw' && e.actorId === 'p1' && e.amount === 2), true);
+
+// Verify stacked +4 auto-deals when next player has NO +4 counter (and pauses when they DO)
+stAuto.players[1].hand = [{ id: 'a1-d2', color: 'yellow', kind: 'draw2' }, { id: 'a1-y', color: 'green', kind: 'number', value: 4 }];
+stAuto.players[2].hand = [{ id: 'a2-w4', color: 'wild', kind: 'wild4' }, { id: 'a2-y', color: 'green', kind: 'number', value: 9 }];
+let rChain = unoReducer(stAuto, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'a0-d2' });
+assert.equal(rChain.state.pendingDraw, 2);
+assert.equal(getActiveUnoPlayer(rChain.state)?.id, 'p1');
+rChain = unoReducer(rChain.state, { type: 'PLAY_CARD', playerId: 'p1', cardId: 'a1-d2' });
+assert.equal(rChain.state.pendingDraw, 4);
+assert.equal(getActiveUnoPlayer(rChain.state)?.id, 'p2');
+const p0Before = rChain.state.players[0].hand.length;
+rChain = unoReducer(rChain.state, { type: 'PLAY_CARD', playerId: 'p2', cardId: 'a2-w4', chosenColor: 'green' });
+// p0 has NO +4 -> auto-deals 8 and skips straight to p1!
+assert.equal(rChain.state.pendingDraw, 0);
+assert.equal(rChain.state.players[0].hand.length, p0Before + 8);
+assert.equal(getActiveUnoPlayer(rChain.state)?.id, 'p1');
+
+// Verify 2P, 4P, 6P, 8P full setup & Reverse-as-Skip in 2P
+for (const count of [2, 4, 6, 8]) {
+  const s = makePlayingState(count);
+  assert.equal(s.players.length, count);
+  assert.equal(s.players.every((p) => p.hand.length === 7), true);
+  assert.equal(s.drawPile.length + s.discardPile.length + count * 7, 108);
+}
+
+const s2Rev = makePlayingState(2);
+s2Rev.phase = 'playing';
+s2Rev.activePlayerIndex = 0;
+s2Rev.direction = 1;
+s2Rev.pendingDraw = 0;
+s2Rev.pendingDrawSource = null;
+s2Rev.pendingChallenge = null;
+s2Rev.activeColor = 'blue';
+s2Rev.discardPile = [{ id: 'top-rev-b', color: 'blue', kind: 'number', value: 4 }];
+s2Rev.players[0].hand = [
+  { id: 'rev-0', color: 'blue', kind: 'reverse' },
+  { id: 'rev-1', color: 'red', kind: 'number', value: 1 },
+];
+const r2Rev = unoReducer(s2Rev, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'rev-0' });
+assert.equal(r2Rev.error, undefined);
+assert.equal(getActiveUnoPlayer(r2Rev.state)?.id, 'p0'); // 2P Reverse returns turn to p0!
 
 // 4. Wild +4 Bluff Challenge (caught bluff)
 let ch = makePlayingState(2, { allowWild4Challenge: true, allowStacking: false });

@@ -1,19 +1,19 @@
 import * as THREE from 'three';
 import type { UnoCard, UnoColor } from '../uno/types';
 
-// Punchy, high-saturation official UNO pigments that stay vibrant on tabletop
+// Ultra-vibrant official UNO cardstock pigments (unlit MeshBasicMaterial renders exact RGB)
 export const UNO_3D_COLOR_HEX: Record<UnoColor, string> = {
-  red: '#f0232b',
-  yellow: '#ffd200',
-  green: '#16b34a',
-  blue: '#1078ff',
+  red: '#e81123',
+  yellow: '#ffcb05',
+  green: '#00a651',
+  blue: '#0072ce',
 };
 
 export const UNO_3D_COLOR_DEEP: Record<UnoColor, string> = {
-  red: '#b80f18',
-  yellow: '#d49d00',
-  green: '#0b7a31',
-  blue: '#074cb0',
+  red: '#c20a19',
+  yellow: '#e6a800',
+  green: '#00823f',
+  blue: '#00529b',
 };
 
 const CARD_W = 256;
@@ -137,12 +137,15 @@ export class UnoTextureCache {
     canvas.height = CARD_H;
     const ctx = canvas.getContext('2d')!;
 
-    // Crisp ivory-white outer border
-    drawRoundedRect(ctx, 0, 0, CARD_W, CARD_H, 28);
-    ctx.fillStyle = '#fcfdff';
+    // Transparent canvas so rounded corners are crisp with ZERO rectangular bleed
+    ctx.clearRect(0, 0, CARD_W, CARD_H);
+
+    // Crisp white outer border with rounded corners
+    drawRoundedRect(ctx, 2, 2, CARD_W - 4, CARD_H - 4, 30);
+    ctx.fillStyle = '#ffffff';
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+    ctx.strokeStyle = 'rgba(0,0,0,0.16)';
     ctx.lineWidth = 3;
     ctx.stroke();
 
@@ -283,9 +286,15 @@ export class UnoTextureCache {
     canvas.height = CARD_H;
     const ctx = canvas.getContext('2d')!;
 
-    drawRoundedRect(ctx, 0, 0, CARD_W, CARD_H, 28);
-    ctx.fillStyle = '#fcfdff';
+    ctx.clearRect(0, 0, CARD_W, CARD_H);
+
+    drawRoundedRect(ctx, 2, 2, CARD_W - 4, CARD_H - 4, 30);
+    ctx.fillStyle = '#ffffff';
     ctx.fill();
+
+    ctx.strokeStyle = 'rgba(0,0,0,0.16)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
 
     const pad = 16;
     drawRoundedRect(ctx, pad, pad, CARD_W - pad * 2, CARD_H - pad * 2, 18);
@@ -452,17 +461,19 @@ export class UnoTextureCache {
 
     const cx = size / 2;
     const cy = size / 2;
-    const r = 420;
-    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    const r = 415;
+    ctx.strokeStyle = 'rgba(255,255,255,0.96)';
     ctx.fillStyle = '#ffffff';
-    ctx.lineWidth = 22;
     ctx.lineCap = 'round';
+    ctx.shadowColor = 'rgba(255,255,255,0.75)';
+    ctx.shadowBlur = 22;
 
     const arcCount = 3;
     for (let i = 0; i < arcCount; i++) {
       const base = (i * Math.PI * 2) / arcCount;
       const start = base + 0.24;
-      const end = base + (Math.PI * 2) / arcCount - 0.34;
+      const end = base + (Math.PI * 2) / arcCount - 0.36;
+      ctx.lineWidth = 34;
       ctx.beginPath();
       ctx.arc(cx, cy, r, start, end);
       ctx.stroke();
@@ -476,10 +487,10 @@ export class UnoTextureCache {
       ctx.translate(ax, ay);
       ctx.rotate(tangent);
       ctx.beginPath();
-      ctx.moveTo(46, 0);
-      ctx.lineTo(-22, -32);
+      ctx.moveTo(64, 0);
+      ctx.lineTo(-28, -46);
       ctx.lineTo(-10, 0);
-      ctx.lineTo(-22, 32);
+      ctx.lineTo(-28, 46);
       ctx.closePath();
       ctx.fill();
       ctx.restore();

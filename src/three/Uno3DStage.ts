@@ -8,10 +8,11 @@ import { UNO_3D_COLOR_HEX, UnoTextureCache } from './unoTextures';
 const CARD_W = 0.96;
 const CARD_H = 1.44;
 const CARD_D = 0.022;
-const TABLE_RADIUS = 5.65;
-const DRAW_PILE_POS = new THREE.Vector3(-1.02, 0.02, -0.15);
-const DISCARD_PILE_POS = new THREE.Vector3(1.02, 0.02, -0.15);
-const VIEWER_HAND_ORIGIN = new THREE.Vector3(0, 1.5, 4.75);
+const CARD_RADIUS = 0.11;
+const TABLE_RADIUS = 6.2;
+const DRAW_PILE_POS = new THREE.Vector3(-1.02, 0.02, -0.1);
+const DISCARD_PILE_POS = new THREE.Vector3(1.02, 0.02, -0.1);
+const VIEWER_HAND_ORIGIN = new THREE.Vector3(0, 1.35, 4.4);
 
 export interface Uno3DCallbacks {
   onPlayCard: (card: UnoCard) => void;
@@ -26,16 +27,26 @@ export interface UnoQueuedStep {
   onComplete?: () => void;
 }
 
+const AMBIENT_TINTS: Record<string, { ground: string; rim: string; sky: string }> = {
+  [UNO_3D_COLOR_HEX.red]: { ground: '#4a151c', rim: '#ff9ea6', sky: '#ffd9dc' },
+  [UNO_3D_COLOR_HEX.yellow]: { ground: '#473a0a', rim: '#ffe994', sky: '#fff4d4' },
+  [UNO_3D_COLOR_HEX.green]: { ground: '#0d4022', rim: '#8ff0b3', sky: '#d8fce4' },
+  [UNO_3D_COLOR_HEX.blue]: { ground: '#0d2b52', rim: '#8cc7ff', sky: '#d8ebff' },
+};
+
 interface HandCardMesh {
   card: UnoCard;
-  mesh: THREE.Mesh;
+  group: THREE.Group;
+  hitMesh: THREE.Mesh;
+  haloMesh: THREE.Mesh | null;
   basePos: THREE.Vector3;
+  baseAngle: number;
   playable: boolean;
   selected: boolean;
 }
 
 interface FlyingCardAnim {
-  mesh: THREE.Mesh;
+  obj: THREE.Object3D;
   start: THREE.Vector3;
   end: THREE.Vector3;
   startRot: THREE.Euler;
@@ -44,7 +55,6 @@ interface FlyingCardAnim {
   elapsed: number;
   delay: number;
   duration: number;
-  flipMidway: boolean;
   spinY: number;
 }
 
@@ -70,6 +80,35 @@ function easeInOutQuad(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 }
 
+/** Creates a true rounded-rectangle THREE.Shape centered at (0, 0) in XY. */
+function makeRoundedRectShape(w: number, h: number, r: number): THREE.Shape {
+  const hw = w / 2;
+  const hh = h / 2;
+  const s = new THREE.Shape();
+  s.moveTo(-hw + r, -hh);
+  s.lineTo(hw - r, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  s.lineTo(hw, hh - r);
+  s.quadraticCurveTo(hw, hh, hw - r, hh);
+  s.lineTo(-hw + r, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  s.lineTo(-hw, -hh + r);
+  s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  return s;
+}
+
+/** Normalizes ShapeGeometry UVs from world XY into clean [0..1] card texture space. */
+function normalizePlanarUVs(geo: THREE.ShapeGeometry, w: number, h: number): void {
+  const pos = geo.attributes.position;
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    uv.setXY(i, x / w + 0.5, y / h + 0.5);
+  }
+  uv.needsUpdate = true;
+}
+
 export class Uno3DStage {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -78,9 +117,14 @@ export class Uno3DStage {
   private pmrem: THREE.PMREMGenerator;
   private envTarget: THREE.WebGLRenderTarget;
   private textures = new UnoTextureCache();
-  private cardGeo: THREE.BoxGeometry;
-  private edgeMat: THREE.MeshStandardMaterial;
-  private backMat: THREE.MeshStandardMaterial;
+
+  // Shared true rounded-rectangle card geometries (zero rectangular corners!)
+  private cardCoreGeo: THREE.ExtrudeGeometry;
+  private cardFaceGeo: THREE.ShapeGeometry;
+  private cardHaloGeo: THREE.ShapeGeometry;
+  private coreMat: THREE.MeshStandardMaterial;
+  private backFaceMat: THREE.MeshBasicMaterial;
+  private haloMat: THREE.MeshBasicMaterial;
 
   private drawPileGroup = new THREE.Group();
   private drawCountSprite: THREE.Sprite;
@@ -93,6 +137,12 @@ export class Uno3DStage {
   private arrowRingMesh: THREE.Mesh;
   private arrowRingMat: THREE.MeshBasicMaterial;
   private centerLight: THREE.PointLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+  private skyMat: THREE.MeshBasicMaterial;
+  private targetGroundColor = new THREE.Color('#4a151c');
+  private targetRimColor = new THREE.Color('#ff9ea6');
+  private targetSkyTint = new THREE.Color('#ffd9dc');
   private motes: THREE.Points;
 
   private handEntries: HandCardMesh[] = [];
@@ -114,6 +164,8 @@ export class Uno3DStage {
   private lastTime = 0;
   private resizeObs: ResizeObserver;
   private elapsedTotal = 0;
+  private defaultCamPos = new THREE.Vector3(0, 6.2, 9.7);
+  private defaultCamTarget = new THREE.Vector3(0, 0.55, 0.2);
 
   private displayedView: UnoClientView | null = null;
   private viewerId = '';
@@ -140,7 +192,7 @@ export class Uno3DStage {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 1.0;
     this.container.appendChild(this.renderer.domElement);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -149,56 +201,56 @@ export class Uno3DStage {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#1c243d');
-    this.scene.fog = new THREE.Fog('#1e2236', 16, 36);
+    this.scene.fog = new THREE.Fog('#1e2236', 18, 40);
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(w < 640 ? 54 : 44, w / h, 0.2, 70);
-    this.camera.position.set(0, 6.1, 9.6);
+    this.camera = new THREE.PerspectiveCamera(w < 640 ? 55 : 44, w / h, 0.2, 70);
+    this.camera.position.copy(this.defaultCamPos);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set(0, 0.55, 0.35);
+    this.controls.target.copy(this.defaultCamTarget);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.minDistance = 6.2;
-    this.controls.maxDistance = 14.5;
-    this.controls.minPolarAngle = 0.34;
+    this.controls.maxDistance = 16.0;
+    this.controls.minPolarAngle = 0.32;
     this.controls.maxPolarAngle = Math.PI * 0.44;
-    this.controls.minAzimuthAngle = -Math.PI * 0.35;
-    this.controls.maxAzimuthAngle = Math.PI * 0.35;
+    this.controls.minAzimuthAngle = -Math.PI * 0.38;
+    this.controls.maxAzimuthAngle = Math.PI * 0.38;
     this.controls.enablePan = false;
     this.controls.update();
 
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.envTarget = this.pmrem.fromScene(new RoomEnvironment(), 0.04);
     this.scene.environment = this.envTarget.texture;
-    this.scene.environmentIntensity = 0.35;
+    this.scene.environmentIntensity = 0.38;
 
-    // Warm lounge lighting dome
-    const skyGeo = new THREE.SphereGeometry(32, 32, 24);
-    const skyMat = new THREE.MeshBasicMaterial({
+    // Warm twilight lounge sky dome (subtly tinted by active color)
+    const skyGeo = new THREE.SphereGeometry(34, 32, 24);
+    this.skyMat = new THREE.MeshBasicMaterial({
       map: this.textures.getRoomBackdrop(),
+      color: this.targetSkyTint.clone(),
       side: THREE.BackSide,
       fog: false,
       toneMapped: false,
     });
-    this.scene.add(new THREE.Mesh(skyGeo, skyMat));
+    this.scene.add(new THREE.Mesh(skyGeo, this.skyMat));
 
-    // Ambient golden floating dust motes for living warmth
     this.motes = this.createAmbientMotes();
     this.scene.add(this.motes);
 
-    // Warm overhead pendant light + gentle cool rim
-    const hemi = new THREE.HemisphereLight('#ffe9c8', '#1f2b3f', 0.68);
-    this.scene.add(hemi);
+    // Dynamic table lighting driven by current active color
+    this.hemiLight = new THREE.HemisphereLight('#ffe9c8', '#4a151c', 0.85);
+    this.scene.add(this.hemiLight);
 
     const key = new THREE.DirectionalLight('#fff0d6', 1.35);
     key.position.set(4, 12, 6);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
     key.shadow.camera.near = 2;
-    key.shadow.camera.far = 26;
-    const d = 8.5;
+    key.shadow.camera.far = 28;
+    const d = 9.5;
     key.shadow.camera.left = -d;
     key.shadow.camera.right = d;
     key.shadow.camera.top = d;
@@ -206,28 +258,47 @@ export class Uno3DStage {
     key.shadow.bias = -0.0006;
     this.scene.add(key);
 
-    const rim = new THREE.DirectionalLight('#8ac4ff', 0.65);
-    rim.position.set(-6, 6, -8);
-    this.scene.add(rim);
+    this.rimLight = new THREE.DirectionalLight('#ff9ea6', 0.9);
+    this.rimLight.position.set(-6, 6, -8);
+    this.scene.add(this.rimLight);
 
-    // Dynamic center glow light reacting to active color
-    this.centerLight = new THREE.PointLight(UNO_3D_COLOR_HEX.red, 1.5, 9, 1.6);
-    this.centerLight.position.set(0, 1.8, 0);
+    this.centerLight = new THREE.PointLight(UNO_3D_COLOR_HEX.red, 2.4, 12, 1.35);
+    this.centerLight.position.set(0, 2.0, 0);
     this.scene.add(this.centerLight);
 
-    // Shared card geometry & vibrant un-washed materials
-    this.cardGeo = new THREE.BoxGeometry(CARD_W, CARD_D, CARD_H);
-    this.edgeMat = new THREE.MeshStandardMaterial({
-      color: '#f2f4f8',
-      roughness: 0.6,
-      metalness: 0.0,
-      envMapIntensity: 0.08,
+    // True rounded-corner card geometries (laid flat on XZ plane: +Y is top face)
+    const cardShape = makeRoundedRectShape(CARD_W, CARD_H, CARD_RADIUS);
+    this.cardCoreGeo = new THREE.ExtrudeGeometry(cardShape, {
+      depth: CARD_D,
+      bevelEnabled: false,
+      curveSegments: 10,
     });
-    this.backMat = new THREE.MeshStandardMaterial({
-      map: this.textures.getCardBack(),
-      roughness: 0.45,
+    this.cardCoreGeo.rotateX(-Math.PI / 2);
+    this.cardCoreGeo.translate(0, -CARD_D / 2, 0);
+
+    this.cardFaceGeo = new THREE.ShapeGeometry(cardShape, 10);
+    normalizePlanarUVs(this.cardFaceGeo, CARD_W, CARD_H);
+    this.cardFaceGeo.rotateX(-Math.PI / 2);
+
+    const haloShape = makeRoundedRectShape(CARD_W + 0.08, CARD_H + 0.08, CARD_RADIUS + 0.035);
+    this.cardHaloGeo = new THREE.ShapeGeometry(haloShape, 10);
+    this.cardHaloGeo.rotateX(-Math.PI / 2);
+
+    this.coreMat = new THREE.MeshStandardMaterial({
+      color: '#f7f8fb',
+      roughness: 0.52,
       metalness: 0.0,
-      envMapIntensity: 0.05,
+    });
+    this.backFaceMat = new THREE.MeshBasicMaterial({
+      map: this.textures.getCardBack(),
+      transparent: true,
+      alphaTest: 0.05,
+      toneMapped: false,
+    });
+    this.haloMat = new THREE.MeshBasicMaterial({
+      color: '#ffe04d',
+      transparent: true,
+      opacity: 0.92,
       toneMapped: false,
     });
 
@@ -239,30 +310,30 @@ export class Uno3DStage {
     this.glowRingMat = new THREE.MeshBasicMaterial({
       color: this.targetGlowColor.clone(),
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.95,
       side: THREE.DoubleSide,
       toneMapped: false,
     });
     const glowRing = new THREE.Mesh(ringGeo, this.glowRingMat);
-    glowRing.position.set(0, 0.02, -0.15);
+    glowRing.position.set(0, 0.02, -0.1);
     this.scene.add(glowRing);
 
-    // Rotating direction arrows ring — FLAT on XZ plane, rotated around Y axis!
-    const arrowGeo = new THREE.PlaneGeometry(5.2, 5.2);
+    // Prominent flat Y-axis rotating direction arrows ring
+    const arrowGeo = new THREE.PlaneGeometry(5.45, 5.45);
     arrowGeo.rotateX(-Math.PI / 2);
     this.arrowRingMat = new THREE.MeshBasicMaterial({
       map: this.textures.getDirectionArrowTexture(1),
       color: this.targetGlowColor.clone(),
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.88,
       depthWrite: false,
       toneMapped: false,
     });
     this.arrowRingMesh = new THREE.Mesh(arrowGeo, this.arrowRingMat);
-    this.arrowRingMesh.position.set(0, 0.024, -0.15);
+    this.arrowRingMesh.position.set(0, 0.025, -0.1);
     this.scene.add(this.arrowRingMesh);
 
-    // Draw pile & floating count badge
+    // Draw pile & clean base count badge
     this.drawPileGroup.position.copy(DRAW_PILE_POS);
     this.scene.add(this.drawPileGroup);
 
@@ -270,6 +341,7 @@ export class Uno3DStage {
       map: this.textures.getDrawCountBadge(0),
       transparent: true,
       depthTest: false,
+      toneMapped: false,
     });
     this.drawCountSprite = new THREE.Sprite(badgeMat);
     this.drawCountSprite.scale.set(0.76, 0.38, 1);
@@ -305,7 +377,7 @@ export class Uno3DStage {
     const count = 70;
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
-      const r = 6.5 + Math.random() * 7;
+      const r = 7.2 + Math.random() * 7;
       const a = Math.random() * Math.PI * 2;
       positions[i * 3] = Math.cos(a) * r;
       positions[i * 3 + 1] = 0.8 + Math.random() * 6.5;
@@ -313,11 +385,23 @@ export class Uno3DStage {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const size = 64;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d')!;
+    const rg = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+    rg.addColorStop(0, 'rgba(255, 232, 175, 0.95)');
+    rg.addColorStop(0.4, 'rgba(255, 212, 128, 0.45)');
+    rg.addColorStop(1, 'rgba(255, 200, 100, 0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, size, size);
+    const moteTex = new THREE.CanvasTexture(c);
     const mat = new THREE.PointsMaterial({
-      color: '#ffdf9e',
-      size: 0.14,
+      map: moteTex,
+      size: 0.24,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.55,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -325,7 +409,6 @@ export class Uno3DStage {
   }
 
   private buildTable(): void {
-    // Jewel sapphire-teal felt surface
     const feltGeo = new THREE.CylinderGeometry(TABLE_RADIUS, TABLE_RADIUS, 0.36, 72);
     const feltMat = new THREE.MeshStandardMaterial({
       map: this.textures.getTableFelt(),
@@ -338,8 +421,7 @@ export class Uno3DStage {
     felt.receiveShadow = true;
     this.scene.add(felt);
 
-    // Warm walnut wood rail
-    const rimGeo = new THREE.TorusGeometry(TABLE_RADIUS + 0.28, 0.42, 24, 80);
+    const rimGeo = new THREE.TorusGeometry(TABLE_RADIUS + 0.28, 0.42, 24, 84);
     rimGeo.rotateX(Math.PI / 2);
     const rimMat = new THREE.MeshStandardMaterial({
       map: this.textures.getWalnutWood(),
@@ -353,8 +435,7 @@ export class Uno3DStage {
     rim.receiveShadow = true;
     this.scene.add(rim);
 
-    // Brushed gold inlay trim
-    const brassGeo = new THREE.TorusGeometry(TABLE_RADIUS - 0.12, 0.06, 14, 80);
+    const brassGeo = new THREE.TorusGeometry(TABLE_RADIUS - 0.12, 0.06, 14, 84);
     brassGeo.rotateX(Math.PI / 2);
     const brassMat = new THREE.MeshStandardMaterial({
       color: '#e6b85c',
@@ -365,7 +446,6 @@ export class Uno3DStage {
     brass.position.y = 0.04;
     this.scene.add(brass);
 
-    // Warm wooden table pedestal apron subtly seen beneath the rim
     const apronGeo = new THREE.CylinderGeometry(TABLE_RADIUS + 0.1, TABLE_RADIUS - 0.4, 1.2, 48);
     const apronMat = new THREE.MeshStandardMaterial({
       color: '#2c1b12',
@@ -376,51 +456,83 @@ export class Uno3DStage {
     this.scene.add(apron);
   }
 
-  private createCardMesh(card: UnoCard | null, faceUp: boolean, dimmed = false): THREE.Mesh {
-    const faceMat = card
-      ? new THREE.MeshStandardMaterial({
-          map: this.textures.getCardFace(card),
-          roughness: 0.48,
-          metalness: 0.0,
-          envMapIntensity: 0.05,
-          toneMapped: false,
-          color: dimmed ? '#b8bfcc' : '#ffffff',
-        })
-      : this.backMat;
+  /**
+   * Builds a true rounded-corner 3D card group with zero rectangular edges
+   * and ultra-vibrant un-washed MeshBasicMaterial faces.
+   */
+  private createRoundedCard(
+    card: UnoCard | null,
+    faceUp: boolean,
+    opts?: { dimmed?: boolean; halo?: boolean }
+  ): { group: THREE.Group; hitMesh: THREE.Mesh; haloMesh: THREE.Mesh | null } {
+    const group = new THREE.Group();
 
-    const materials = faceUp
-      ? [this.edgeMat, this.edgeMat, faceMat, this.backMat, this.edgeMat, this.edgeMat]
-      : [this.edgeMat, this.edgeMat, this.backMat, faceMat, this.edgeMat, this.edgeMat];
+    const core = new THREE.Mesh(this.cardCoreGeo, this.coreMat);
+    core.castShadow = true;
+    core.receiveShadow = true;
+    group.add(core);
 
-    const mesh = new THREE.Mesh(this.cardGeo, materials);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    return mesh;
+    const topMat =
+      faceUp && card
+        ? new THREE.MeshBasicMaterial({
+            map: this.textures.getCardFace(card),
+            transparent: true,
+            alphaTest: 0.05,
+            toneMapped: false,
+            color: opts?.dimmed ? '#cfd4df' : '#ffffff',
+          })
+        : this.backFaceMat;
+
+    const topMesh = new THREE.Mesh(this.cardFaceGeo, topMat);
+    topMesh.position.y = CARD_D / 2 + 0.0012;
+    group.add(topMesh);
+
+    const botMesh = new THREE.Mesh(this.cardFaceGeo, this.backFaceMat);
+    botMesh.rotation.x = Math.PI;
+    botMesh.position.y = -(CARD_D / 2 + 0.0012);
+    group.add(botMesh);
+
+    let haloMesh: THREE.Mesh | null = null;
+    if (opts?.halo) {
+      haloMesh = new THREE.Mesh(this.cardHaloGeo, this.haloMat);
+      haloMesh.position.y = -(CARD_D / 2 + 0.004);
+      group.add(haloMesh);
+    }
+
+    return { group, hitMesh: topMesh, haloMesh };
   }
 
-  private disposeMeshMaterials(mesh: THREE.Mesh): void {
-    if (Array.isArray(mesh.material)) {
-      for (const m of mesh.material) {
-        if (m !== this.edgeMat && m !== this.backMat) m.dispose();
+  private isSharedGeo(geo: THREE.BufferGeometry): boolean {
+    return geo === this.cardCoreGeo || geo === this.cardFaceGeo || geo === this.cardHaloGeo;
+  }
+
+  private isSharedMat(mat: THREE.Material): boolean {
+    return mat === this.coreMat || mat === this.backFaceMat || mat === this.haloMat;
+  }
+
+  private disposeObjectTree(obj: THREE.Object3D): void {
+    obj.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        if (Array.isArray(child.material)) {
+          for (const m of child.material) {
+            if (!this.isSharedMat(m)) m.dispose();
+          }
+        } else if (!this.isSharedMat(child.material)) {
+          child.material.dispose();
+        }
+        if (!this.isSharedGeo(child.geometry)) {
+          child.geometry.dispose();
+        }
+      } else if (child instanceof THREE.Sprite) {
+        child.material.dispose();
       }
-    } else if (mesh.material !== this.edgeMat && mesh.material !== this.backMat) {
-      mesh.material.dispose();
-    }
-    if (mesh.geometry !== this.cardGeo) {
-      mesh.geometry.dispose();
-    }
+    });
   }
 
   private clearGroup(group: THREE.Group): void {
     while (group.children.length > 0) {
       const child = group.children.pop()!;
-      if (child instanceof THREE.Mesh) {
-        this.disposeMeshMaterials(child);
-      } else if (child instanceof THREE.Sprite) {
-        child.material.dispose();
-      } else if (child instanceof THREE.Group) {
-        this.clearGroup(child);
-      }
+      this.disposeObjectTree(child);
     }
   }
 
@@ -431,24 +543,26 @@ export class Uno3DStage {
     }
   }
 
-  /** Enqueues a state transition so every animation finishes cleanly before the next starts. */
   enqueueStep(step: UnoQueuedStep, viewerId: string): void {
     this.viewerId = viewerId;
 
-    // First snapshot renders immediately with a subtle deal entrance
     if (!this.displayedView) {
       this.displayedView = step.view;
       step.onStart?.();
+      this.adjustCameraForPlayerCount(step.view.players.length);
       this.applyViewNow(step.view, viewerId);
       if (step.view.phase === 'playing') {
-        this.spawnShockwave(new THREE.Vector3(0, 0.05, -0.15), UNO_3D_COLOR_HEX[step.view.activeColor], 3.4, 0.65);
+        this.spawnShockwave(new THREE.Vector3(0, 0.05, -0.1), UNO_3D_COLOR_HEX[step.view.activeColor], 3.4, 0.6);
       }
       step.onComplete?.();
       return;
     }
 
-    // Drop duplicate state versions
-    if (step.view.stateVersion === this.displayedView.stateVersion && this.animQueue.length === 0 && !this.activeStep) {
+    if (
+      step.view.stateVersion === this.displayedView.stateVersion &&
+      this.animQueue.length === 0 &&
+      !this.activeStep
+    ) {
       return;
     }
 
@@ -458,31 +572,65 @@ export class Uno3DStage {
     }
   }
 
+  private adjustCameraForPlayerCount(totalPlayers: number): void {
+    const aspect = this.camera.aspect || 1.4;
+    const narrowExtra = aspect < 1.25 ? 1.5 : 0;
+    if (totalPlayers >= 7) {
+      this.defaultCamPos.set(0, 7.2 + narrowExtra * 0.5, 11.4 + narrowExtra);
+      this.defaultCamTarget.set(0, 0.55, 0.05);
+    } else if (totalPlayers >= 5) {
+      this.defaultCamPos.set(0, 6.5 + narrowExtra * 0.4, 10.2 + narrowExtra * 0.8);
+      this.defaultCamTarget.set(0, 0.55, 0.15);
+    } else {
+      this.defaultCamPos.set(0, 6.0, 9.4);
+      this.defaultCamTarget.set(0, 0.55, 0.25);
+    }
+    this.camera.position.copy(this.defaultCamPos);
+    this.controls.target.copy(this.defaultCamTarget);
+    this.controls.update();
+  }
+
+  private setTargetActiveColor(hex: string): void {
+    this.targetGlowColor.set(hex);
+    const t = AMBIENT_TINTS[hex];
+    if (t) {
+      this.targetGroundColor.set(t.ground);
+      this.targetRimColor.set(t.rim);
+      this.targetSkyTint.set(t.sky);
+    }
+  }
   private getActorWorldOrigin(playerId?: string): THREE.Vector3 {
     if (!playerId || playerId === this.viewerId) {
       return VIEWER_HAND_ORIGIN.clone();
     }
-    return (this.seatPositions.get(playerId) ?? new THREE.Vector3(0, 0.85, -3.9)).clone();
+    return (this.seatPositions.get(playerId) ?? new THREE.Vector3(0, 0.85, -4.4)).clone();
   }
 
-  private spawnShockwave(pos: THREE.Vector3, colorHex: string, maxScale: number, duration = 0.55): void {
+  private spawnShockwave(
+    pos: THREE.Vector3,
+    colorHex: string,
+    maxScale: number,
+    duration = 0.55,
+    delay = 0
+  ): void {
     const geo = new THREE.RingGeometry(0.42, 0.56, 48);
     geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
-      opacity: 0.95,
+      opacity: delay > 0 ? 0 : 0.95,
       side: THREE.DoubleSide,
       depthWrite: false,
       toneMapped: false,
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(pos.x, pos.y + 0.04, pos.z);
+    mesh.userData = { delay };
     this.fxGroup.add(mesh);
     this.shockwaves.push({ mesh, elapsed: 0, duration, maxScale });
   }
 
-  private spawnPopSprite(pos: THREE.Vector3, tex: THREE.CanvasTexture, scale = 1.65, duration = 0.72): void {
+  private spawnPopSprite(pos: THREE.Vector3, tex: THREE.CanvasTexture, scale = 1.45, duration = 0.68): void {
     const mat = new THREE.SpriteMaterial({
       map: tex,
       transparent: true,
@@ -507,23 +655,21 @@ export class Uno3DStage {
     arcHeight: number,
     spinY = 0
   ): void {
-    const mesh = this.createCardMesh(card, faceUp);
-    mesh.position.copy(start);
-    mesh.visible = delay <= 0;
-    this.fxGroup.add(mesh);
-    const startRot = new THREE.Euler(faceUp ? Math.PI * 0.28 : 0, 0, 0);
-    const endRot = new THREE.Euler(0, spinY, 0);
+    const { group } = this.createRoundedCard(card, faceUp);
+    group.position.copy(start);
+    group.scale.set(0.84, 0.84, 0.84);
+    group.visible = delay <= 0;
+    this.fxGroup.add(group);
     this.flyingCards.push({
-      mesh,
+      obj: group,
       start,
       end,
-      startRot,
-      endRot,
+      startRot: new THREE.Euler(faceUp ? Math.PI * 0.28 : 0, 0, 0),
+      endRot: new THREE.Euler(0, spinY, 0),
       arcHeight,
       elapsed: 0,
       delay,
       duration,
-      flipMidway: card !== null && !faceUp,
       spinY,
     });
   }
@@ -542,21 +688,27 @@ export class Uno3DStage {
     const next = step.view;
     const speedMult = this.animQueue.length >= 2 ? 1.45 : 1.0;
 
-    let maxDur = 0.2;
+    let maxDur = 0.18;
     const topChanged =
       next.topDiscard?.id && next.topDiscard.id !== prev.topDiscard?.id;
 
-    // 1. Update direction texture + spin burst if Reverse played
     if (next.direction !== prev.direction) {
       this.currentDirection = next.direction;
       this.arrowRingMat.map = this.textures.getDirectionArrowTexture(next.direction);
       this.arrowRingMat.needsUpdate = true;
       this.arrowSpinBoost = 6.5;
-      this.spawnShockwave(new THREE.Vector3(0, 0.05, -0.15), UNO_3D_COLOR_HEX[next.activeColor], 4.8, 0.65 / speedMult);
-      maxDur = Math.max(maxDur, 0.68 / speedMult);
+      this.spawnShockwave(
+        new THREE.Vector3(0, 0.05, -0.1),
+        UNO_3D_COLOR_HEX[next.activeColor],
+        4.8,
+        0.62 / speedMult
+      );
+      maxDur = Math.max(maxDur, 0.65 / speedMult);
     }
 
-    // 2. React to events in this step
+    // Track whether a card was played in this step so auto-penalty draws stagger AFTER landing!
+    let playCardLandsAt = 0;
+
     for (const ev of step.events) {
       if (
         (ev.kind === 'play' ||
@@ -575,7 +727,7 @@ export class Uno3DStage {
           0.16 + Math.min(6, next.recentDiscards.length) * (CARD_D + 0.008),
           DISCARD_PILE_POS.z
         );
-        const flyDur = 0.42 / speedMult;
+        const flyDur = 0.38 / speedMult;
         this.spawnFlyingCard(
           next.topDiscard,
           true,
@@ -583,69 +735,84 @@ export class Uno3DStage {
           dest,
           0,
           flyDur,
-          1.7,
-          (Math.random() - 0.5) * 0.32
+          1.65,
+          (Math.random() - 0.5) * 0.3
         );
-        maxDur = Math.max(maxDur, flyDur + 0.16 / speedMult);
+        playCardLandsAt = flyDur;
+        maxDur = Math.max(maxDur, flyDur + 0.14 / speedMult);
 
         if (ev.kind === 'wild' || ev.kind === 'wild4') {
-          this.spawnShockwave(DISCARD_PILE_POS, UNO_3D_COLOR_HEX[next.activeColor], 4.6, 0.62 / speedMult);
-          this.cameraShake = 0.12;
+          this.spawnShockwave(DISCARD_PILE_POS, UNO_3D_COLOR_HEX[next.activeColor], 4.6, 0.58 / speedMult, flyDur * 0.85);
+          this.cameraShake = 0.1;
         } else if (ev.kind === 'draw2' || ev.kind === 'stack') {
-          this.spawnShockwave(DISCARD_PILE_POS, UNO_3D_COLOR_HEX[next.activeColor], 3.4, 0.48 / speedMult);
-          this.cameraShake = 0.09;
+          this.spawnShockwave(DISCARD_PILE_POS, UNO_3D_COLOR_HEX[next.activeColor], 3.4, 0.45 / speedMult, flyDur * 0.85);
+          this.cameraShake = 0.08;
         }
 
         if (ev.kind === 'skip' && ev.targetId) {
           const skipPos = this.getActorWorldOrigin(ev.targetId);
-          this.spawnPopSprite(skipPos, this.textures.getSkipBurstTexture(), 1.55, 0.72 / speedMult);
-          maxDur = Math.max(maxDur, 0.72 / speedMult);
+          this.spawnPopSprite(skipPos, this.textures.getSkipBurstTexture(), 1.45, 0.68 / speedMult);
+          maxDur = Math.max(maxDur, 0.7 / speedMult);
         }
       }
 
-      if (ev.kind === 'draw' || ev.kind === 'catch' || ev.kind === 'challenge_win' || ev.kind === 'challenge_fail') {
-        const recipientId = ev.kind === 'draw' ? ev.actorId : ev.kind === 'challenge_fail' ? ev.actorId : ev.targetId;
+      if (
+        ev.kind === 'draw' ||
+        ev.kind === 'catch' ||
+        ev.kind === 'challenge_win' ||
+        ev.kind === 'challenge_fail'
+      ) {
+        const recipientId =
+          ev.kind === 'draw'
+            ? ev.actorId
+            : ev.kind === 'challenge_fail'
+              ? ev.actorId
+              : ev.targetId;
         const dest = this.getActorWorldOrigin(recipientId);
-        const drawCount = Math.min(6, Math.max(1, ev.amount ?? 1));
-        const stagger = 0.09 / speedMult;
-        const flyDur = 0.36 / speedMult;
+        const drawCount = Math.min(8, Math.max(1, ev.amount ?? 1));
+        const stagger = 0.085 / speedMult;
+        const flyDur = 0.34 / speedMult;
+        // Wait until the played +2/+4 lands before blasting out penalty cards!
+        const baseDelay = playCardLandsAt > 0 ? playCardLandsAt + 0.08 / speedMult : 0;
         for (let i = 0; i < drawCount; i++) {
           this.spawnFlyingCard(
             null,
             false,
             new THREE.Vector3(DRAW_PILE_POS.x, 0.38, DRAW_PILE_POS.z),
             dest,
-            i * stagger,
+            baseDelay + i * stagger,
             flyDur,
-            1.2 + (i % 2) * 0.25,
+            1.2 + (i % 2) * 0.22,
             (Math.random() - 0.5) * 0.25
           );
         }
-        maxDur = Math.max(maxDur, (drawCount - 1) * stagger + flyDur + 0.12 / speedMult);
+        maxDur = Math.max(
+          maxDur,
+          baseDelay + (drawCount - 1) * stagger + flyDur + 0.12 / speedMult
+        );
         if (drawCount >= 2) {
-          this.cameraShake = 0.08;
+          this.cameraShake = Math.max(this.cameraShake, 0.075);
         }
       }
 
       if (ev.kind === 'uno') {
         const pos = this.getActorWorldOrigin(ev.actorId);
-        this.spawnShockwave(new THREE.Vector3(pos.x, 0.08, pos.z), '#ffd200', 2.4, 0.6 / speedMult);
-        maxDur = Math.max(maxDur, 0.45 / speedMult);
+        this.spawnShockwave(new THREE.Vector3(pos.x, 0.08, pos.z), '#ffd200', 2.2, 0.58 / speedMult);
+        maxDur = Math.max(maxDur, 0.42 / speedMult);
       }
 
       if (ev.kind === 'start') {
-        this.spawnShockwave(new THREE.Vector3(0, 0.05, -0.15), UNO_3D_COLOR_HEX[next.activeColor], 5.2, 0.65 / speedMult);
-        maxDur = Math.max(maxDur, 0.55 / speedMult);
+        this.spawnShockwave(new THREE.Vector3(0, 0.05, -0.1), UNO_3D_COLOR_HEX[next.activeColor], 5.2, 0.62 / speedMult);
+        maxDur = Math.max(maxDur, 0.52 / speedMult);
       }
     }
 
-    // If top changed without event metadata, still smoothly animate the card
     if (topChanged && step.events.length === 0 && next.topDiscard) {
-      const flyDur = 0.38 / speedMult;
+      const flyDur = 0.36 / speedMult;
       this.spawnFlyingCard(
         next.topDiscard,
         true,
-        new THREE.Vector3(0, 1.4, -3.5),
+        new THREE.Vector3(0, 1.35, -3.5),
         DISCARD_PILE_POS.clone().setY(0.18),
         0,
         flyDur,
@@ -655,10 +822,7 @@ export class Uno3DStage {
       maxDur = Math.max(maxDur, flyDur + 0.1);
     }
 
-    // Immediately update active-color target glow so it feels responsive
-    this.targetGlowColor.set(UNO_3D_COLOR_HEX[next.activeColor]);
-
-    // Lock interaction while mid-animation
+    this.setTargetActiveColor(UNO_3D_COLOR_HEX[next.activeColor]);
     this.isMyTurn = false;
     this.canDrawNow = false;
     this.stepTimer = 0;
@@ -684,7 +848,7 @@ export class Uno3DStage {
     this.currentDirection = view.direction;
     this.arrowRingMat.map = this.textures.getDirectionArrowTexture(view.direction);
     this.arrowRingMat.needsUpdate = true;
-    this.targetGlowColor.set(UNO_3D_COLOR_HEX[view.activeColor]);
+    this.setTargetActiveColor(UNO_3D_COLOR_HEX[view.activeColor]);
 
     const activeId = view.turnOrder[view.activePlayerIndex] ?? null;
     this.isMyTurn = view.phase === 'playing' && activeId === viewerId && !this.activeStep;
@@ -700,14 +864,14 @@ export class Uno3DStage {
     this.clearGroup(this.drawPileGroup);
     const layers = Math.min(20, Math.max(0, Math.ceil(drawCount / 3)));
     for (let i = 0; i < layers; i++) {
-      const mesh = this.createCardMesh(null, false);
-      mesh.position.set(
-        Math.sin(i * 1.7) * 0.01,
+      const { group } = this.createRoundedCard(null, false);
+      group.position.set(
+        Math.sin(i * 1.7) * 0.008,
         i * (CARD_D + 0.004),
-        Math.cos(i * 2.3) * 0.01
+        Math.cos(i * 2.3) * 0.008
       );
-      mesh.rotation.y = Math.sin(i * 1.1) * 0.025;
-      this.drawPileGroup.add(mesh);
+      group.rotation.y = Math.sin(i * 1.1) * 0.02;
+      this.drawPileGroup.add(group);
     }
     this.drawCountSprite.material.map = this.textures.getDrawCountBadge(drawCount);
     this.drawCountSprite.material.needsUpdate = true;
@@ -719,14 +883,14 @@ export class Uno3DStage {
     shown.forEach((card, idx) => {
       let h = 0;
       for (let i = 0; i < card.id.length; i++) h = (h * 31 + card.id.charCodeAt(i)) | 0;
-      const yaw = ((h % 100) / 100 - 0.5) * 0.36;
-      const ox = (((h >> 4) % 100) / 100 - 0.5) * 0.12;
-      const oz = (((h >> 8) % 100) / 100 - 0.5) * 0.12;
+      const yaw = ((h % 100) / 100 - 0.5) * 0.34;
+      const ox = (((h >> 4) % 100) / 100 - 0.5) * 0.1;
+      const oz = (((h >> 8) % 100) / 100 - 0.5) * 0.1;
 
-      const mesh = this.createCardMesh(card, true);
-      mesh.position.set(ox, idx * (CARD_D + 0.008), oz);
-      mesh.rotation.y = idx === shown.length - 1 ? yaw * 0.45 : yaw;
-      this.discardPileGroup.add(mesh);
+      const { group } = this.createRoundedCard(card, true);
+      group.position.set(ox, idx * (CARD_D + 0.008), oz);
+      group.rotation.y = idx === shown.length - 1 ? yaw * 0.4 : yaw;
+      this.discardPileGroup.add(group);
     });
   }
 
@@ -749,22 +913,32 @@ export class Uno3DStage {
     const n = opponents.length;
     if (n === 0) return;
 
-    // Intimate semicircular arc right across the table so everyone feels close!
-    const arcRadius = n <= 3 ? 3.85 : 4.25;
-    const minAngle = n === 1 ? Math.PI : n === 2 ? Math.PI * 0.78 : Math.PI * 0.62;
-    const maxAngle = n === 1 ? Math.PI : n === 2 ? Math.PI * 1.22 : Math.PI * 1.38;
+    // Wide arc around the entire round table so 6–8 players NEVER pile into a wall!
+    const arcRadius = n >= 6 ? 4.95 : n >= 4 ? 4.6 : 4.0;
+    const minAngle =
+      n === 1 ? Math.PI : n === 2 ? Math.PI * 0.78 : n <= 4 ? Math.PI * 0.62 : Math.PI * 0.5;
+    const maxAngle =
+      n === 1 ? Math.PI : n === 2 ? Math.PI * 1.22 : n <= 4 ? Math.PI * 1.38 : Math.PI * 1.5;
+
+    const cardScale = n >= 6 ? 0.54 : n >= 4 ? 0.64 : 0.74;
+    const maxVisibleCards = n >= 6 ? 5 : n >= 4 ? 7 : 9;
+    const fanHalfSpan = n >= 6 ? 0.42 : n >= 4 ? 0.68 : 0.92;
+    const plateScaleX = n >= 6 ? 1.56 : n >= 4 ? 1.88 : 2.2;
+    const plateScaleY = plateScaleX * (98 / 340);
+    const plateYBase = n >= 6 ? 1.28 : 1.58;
+    const coasterR = n >= 6 ? 0.64 : 0.84;
 
     opponents.forEach((opp, idx) => {
       const angle =
         n === 1 ? Math.PI : minAngle + (idx / (n - 1)) * (maxAngle - minAngle);
       const sx = Math.sin(angle) * arcRadius;
-      const sz = Math.cos(angle) * arcRadius - 0.15;
+      const sz = Math.cos(angle) * arcRadius - 0.1;
 
-      this.seatPositions.set(opp.id, new THREE.Vector3(sx, 0.85, sz));
+      this.seatPositions.set(opp.id, new THREE.Vector3(sx, 0.72, sz));
 
       const seat = new THREE.Group();
       seat.position.set(sx, 0, sz);
-      seat.lookAt(0, 0, -0.15);
+      seat.lookAt(0, 0, -0.1);
 
       const isActive = opp.id === activePlayerId && view.phase === 'playing';
       const isCatchable = opp.id === view.unoCatchTargetId;
@@ -774,25 +948,29 @@ export class Uno3DStage {
           ? 'uno'
           : 'none';
 
-      // Subtle inlaid seat mat coaster with accent ring
-      const coasterGeo = new THREE.CircleGeometry(0.88, 32);
+      // Inlaid seat mat coaster
+      const coasterGeo = new THREE.CircleGeometry(coasterR, 32);
       coasterGeo.rotateX(-Math.PI / 2);
       const coasterMat = new THREE.MeshBasicMaterial({
         color: isCatchable ? '#ff3b45' : isActive ? '#ffd200' : opp.accentColor,
         transparent: true,
-        opacity: isActive || isCatchable ? 0.34 : 0.12,
+        opacity: isActive || isCatchable ? 0.36 : 0.14,
         side: THREE.DoubleSide,
       });
       const coaster = new THREE.Mesh(coasterGeo, coasterMat);
       coaster.position.set(0, 0.025, 0);
       seat.add(coaster);
 
-      const ringGeo = new THREE.RingGeometry(0.86, isActive || isCatchable ? 1.02 : 0.92, 32);
+      const ringGeo = new THREE.RingGeometry(
+        coasterR - 0.02,
+        isActive || isCatchable ? coasterR + 0.14 : coasterR + 0.04,
+        32
+      );
       ringGeo.rotateX(-Math.PI / 2);
       const ringMat = new THREE.MeshBasicMaterial({
         color: isCatchable ? '#ff3b45' : isActive ? '#ffd200' : opp.accentColor,
         transparent: true,
-        opacity: isActive || isCatchable ? 0.92 : 0.48,
+        opacity: isActive || isCatchable ? 0.95 : 0.52,
         side: THREE.DoubleSide,
         toneMapped: false,
       });
@@ -800,24 +978,24 @@ export class Uno3DStage {
       ring.position.set(0, 0.03, 0);
       seat.add(ring);
 
-      // 3D fanned card-backs held upright as if sitting across the table
-      const shownCount = Math.min(9, opp.handCount);
+      // Compact separated fanned hand of rounded card-backs
+      const shownCount = Math.min(maxVisibleCards, opp.handCount);
       for (let c = 0; c < shownCount; c++) {
         const t = shownCount === 1 ? 0 : (c / (shownCount - 1)) * 2 - 1;
-        const cardMesh = this.createCardMesh(null, false);
-        cardMesh.scale.set(0.74, 0.74, 0.74);
-        cardMesh.position.set(
-          t * Math.min(0.95, shownCount * 0.13),
-          0.64 - Math.abs(t) * 0.05,
-          c * 0.009
+        const { group: cardGroup } = this.createRoundedCard(null, false);
+        cardGroup.scale.set(cardScale, cardScale, cardScale);
+        cardGroup.position.set(
+          t * Math.min(fanHalfSpan, shownCount * 0.1),
+          0.44 * (cardScale / 0.64) - Math.abs(t) * 0.04,
+          c * 0.01
         );
-        cardMesh.rotation.order = 'YXZ';
-        cardMesh.rotation.x = Math.PI / 2 - 0.24;
-        cardMesh.rotation.z = -t * 0.22;
-        seat.add(cardMesh);
+        cardGroup.rotation.order = 'YXZ';
+        cardGroup.rotation.x = Math.PI / 2 - 0.24;
+        cardGroup.rotation.z = -t * 0.2;
+        seat.add(cardGroup);
       }
 
-      // Floating crisp nameplate
+      // Floating nameplate with subtle vertical stagger in 7–8P to guarantee zero overlap
       const scoreText = view.rules.scoreTarget > 0 ? `${opp.score}p` : '';
       const plateTex = this.textures.getNameplate(
         opp.name,
@@ -835,8 +1013,9 @@ export class Uno3DStage {
         toneMapped: false,
       });
       const sprite = new THREE.Sprite(spriteMat);
-      sprite.scale.set(2.25, 0.65, 1);
-      sprite.position.set(0, 1.72, 0.08);
+      sprite.scale.set(plateScaleX, plateScaleY, 1);
+      const staggerY = n >= 6 && idx % 2 === 1 ? 0.34 : 0;
+      sprite.position.set(0, plateYBase + staggerY, 0.06);
       seat.add(sprite);
 
       this.opponentsGroup.add(seat);
@@ -851,8 +1030,11 @@ export class Uno3DStage {
     const n = cards.length;
     if (n === 0) return;
 
-    const maxSpread = Math.min(7.2, Math.max(1.8, n * 0.72));
-    const curveRadius = 9.0;
+    // Natural human-held overlapping fan radiating from a palm pivot below center!
+    // Left-to-right overlap keeps every card's top-left index fully visible while staying compact.
+    const maxAngleSpan = Math.min(0.92, Math.max(0.18, (n - 1) * 0.105));
+    const fanRadius = 5.4;
+    const pivotY = -3.72;
 
     cards.forEach((card, idx) => {
       const playable =
@@ -869,25 +1051,32 @@ export class Uno3DStage {
       const selected = card.id === selectedWildCardId;
 
       const t = n === 1 ? 0 : (idx / (n - 1)) * 2 - 1;
-      const x = t * (maxSpread / 2);
-      const zCurve = 4.05 + (1 - Math.cos(t * 0.52)) * curveRadius * 0.13;
-      const liftY = selected ? 1.56 : playable ? 1.32 : 1.08;
-      const zDepth = zCurve + idx * 0.014;
+      const angle = t * (maxAngleSpan / 2); // negative = left, positive = right
+      const x = Math.sin(angle) * fanRadius;
+      const archY = Math.cos(angle) * fanRadius + pivotY;
+      const lift = selected ? 0.38 : playable ? 0.22 : 0;
+      const zDepth = 4.18 + idx * 0.085 + (selected ? 0.18 : 0);
 
-      const mesh = this.createCardMesh(card, true, this.isMyTurn && !playable);
-      mesh.scale.set(0.84, 0.84, 0.84);
-      mesh.position.set(x, liftY, zDepth);
+      const { group, hitMesh, haloMesh } = this.createRoundedCard(card, true, {
+        dimmed: this.isMyTurn && !playable,
+        halo: playable || selected,
+      });
+      group.scale.set(0.86, 0.86, 0.86);
+      group.position.set(x, archY + lift, zDepth);
 
-      mesh.rotation.order = 'YXZ';
-      mesh.rotation.x = Math.PI * 0.31;
-      mesh.rotation.y = -t * 0.16;
-      mesh.rotation.z = -t * 0.08;
+      group.rotation.order = 'YXZ';
+      group.rotation.x = Math.PI * 0.31;
+      group.rotation.y = -angle * 0.1;
+      group.rotation.z = -angle * 0.5;
 
-      this.handGroup.add(mesh);
+      this.handGroup.add(group);
       this.handEntries.push({
         card,
-        mesh,
-        basePos: mesh.position.clone(),
+        group,
+        hitMesh,
+        haloMesh,
+        basePos: group.position.clone(),
+        baseAngle: angle,
         playable,
         selected,
       });
@@ -897,10 +1086,10 @@ export class Uno3DStage {
   private updateRaycast(): void {
     this.raycaster.setFromCamera(this.pointer, this.camera);
 
-    const handMeshes = this.handEntries.map((e) => e.mesh);
-    const hits = this.raycaster.intersectObjects(handMeshes, false);
+    const hitMeshes = this.handEntries.map((e) => e.hitMesh);
+    const hits = this.raycaster.intersectObjects(hitMeshes, false);
     if (hits.length > 0) {
-      const entry = this.handEntries.find((e) => e.mesh === hits[0].object);
+      const entry = this.handEntries.find((e) => e.hitMesh === hits[0].object);
       this.hoveredCardId = entry ? entry.card.id : null;
       this.hoveredDraw = false;
       this.renderer.domElement.style.cursor =
@@ -961,7 +1150,7 @@ export class Uno3DStage {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
     this.camera.aspect = w / h;
-    this.camera.fov = w < 640 ? 52 : 42;
+    this.camera.fov = w < 640 ? 55 : 44;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }
@@ -973,7 +1162,6 @@ export class Uno3DStage {
     this.lastTime = now;
     this.elapsedTotal += dt;
 
-    // Step queue progression (wait until current animation completes!)
     if (this.activeStep) {
       this.stepTimer += dt;
       if (this.stepTimer >= this.stepDuration && this.flyingCards.length === 0) {
@@ -981,20 +1169,20 @@ export class Uno3DStage {
       }
     }
 
-    // Smoothly lerp active color glow & center table light
+    // Dynamic ambient lighting smoothly tracks active color!
     this.glowRingMat.color.lerp(this.targetGlowColor, dt * 7);
     this.arrowRingMat.color.lerp(this.targetGlowColor, dt * 7);
-    this.centerLight.color.lerp(this.targetGlowColor, dt * 6);
+    this.centerLight.color.lerp(this.targetGlowColor, dt * 5);
+    this.hemiLight.groundColor.lerp(this.targetGroundColor, dt * 3.5);
+    this.rimLight.color.lerp(this.targetRimColor, dt * 3.5);
+    this.skyMat.color.lerp(this.targetSkyTint, dt * 2.5);
 
-    // Fixed Y-axis rotation: spins flat along the felt surface!
+    // True flat Y-axis rotation on tabletop
     this.arrowSpinBoost = THREE.MathUtils.lerp(this.arrowSpinBoost, 0, dt * 3.5);
-    const spinSpeed = 0.42 + this.arrowSpinBoost;
-    this.arrowRingMesh.rotation.y -= this.currentDirection * dt * spinSpeed;
+    this.arrowRingMesh.rotation.y -= this.currentDirection * dt * (0.42 + this.arrowSpinBoost);
 
-    // Subtle breathing motes
     this.motes.rotation.y += dt * 0.03;
 
-    // Discard pile landing squash/bounce
     if (this.discardImpactBounce > 0.001) {
       this.discardImpactBounce = Math.max(0, this.discardImpactBounce - dt * 5);
       const b = 1 + Math.sin(this.discardImpactBounce * Math.PI) * 0.09;
@@ -1003,35 +1191,39 @@ export class Uno3DStage {
       this.discardPileGroup.scale.set(1, 1, 1);
     }
 
-    // Animate flying cards along parabolic arcs
     for (let i = this.flyingCards.length - 1; i >= 0; i--) {
       const fc = this.flyingCards[i];
       if (fc.delay > 0) {
         fc.delay -= dt;
-        if (fc.delay <= 0) fc.mesh.visible = true;
+        if (fc.delay <= 0) fc.obj.visible = true;
         continue;
       }
       fc.elapsed += dt;
       const rawT = Math.min(1, fc.elapsed / fc.duration);
       const t = easeInOutQuad(rawT);
 
-      fc.mesh.position.lerpVectors(fc.start, fc.end, t);
-      fc.mesh.position.y += Math.sin(rawT * Math.PI) * fc.arcHeight;
+      fc.obj.position.lerpVectors(fc.start, fc.end, t);
+      fc.obj.position.y += Math.sin(rawT * Math.PI) * fc.arcHeight;
 
-      fc.mesh.rotation.x = THREE.MathUtils.lerp(fc.startRot.x, fc.endRot.x, easeOutCubic(rawT));
-      fc.mesh.rotation.y = THREE.MathUtils.lerp(fc.startRot.y, fc.endRot.y, t) + fc.spinY * Math.sin(rawT * Math.PI);
-      fc.mesh.rotation.z = THREE.MathUtils.lerp(fc.startRot.z, fc.endRot.z, t);
+      fc.obj.rotation.x = THREE.MathUtils.lerp(fc.startRot.x, fc.endRot.x, easeOutCubic(rawT));
+      fc.obj.rotation.y =
+        THREE.MathUtils.lerp(fc.startRot.y, fc.endRot.y, t) + fc.spinY * Math.sin(rawT * Math.PI);
+      fc.obj.rotation.z = THREE.MathUtils.lerp(fc.startRot.z, fc.endRot.z, t);
 
       if (rawT >= 1) {
-        this.fxGroup.remove(fc.mesh);
-        this.disposeMeshMaterials(fc.mesh);
+        this.fxGroup.remove(fc.obj);
+        this.disposeObjectTree(fc.obj);
         this.flyingCards.splice(i, 1);
       }
     }
 
-    // Animate shockwaves
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const sw = this.shockwaves[i];
+      const delay = (sw.mesh.userData.delay as number) || 0;
+      if (delay > 0) {
+        sw.mesh.userData.delay = delay - dt;
+        continue;
+      }
       sw.elapsed += dt;
       const t = Math.min(1, sw.elapsed / sw.duration);
       const s = 0.5 + easeOutCubic(t) * sw.maxScale;
@@ -1045,15 +1237,14 @@ export class Uno3DStage {
       }
     }
 
-    // Animate pop sprites (Skip / etc.)
     for (let i = this.popSprites.length - 1; i >= 0; i--) {
       const ps = this.popSprites[i];
       ps.elapsed += dt;
       const t = Math.min(1, ps.elapsed / ps.duration);
-      const targetS = (ps.sprite.userData.targetScale as number) || 1.5;
-      const s = t < 0.25 ? easeOutCubic(t / 0.25) * targetS : targetS * (1 + (t - 0.25) * 0.18);
+      const targetS = (ps.sprite.userData.targetScale as number) || 1.45;
+      const s = t < 0.25 ? easeOutCubic(t / 0.25) * targetS : targetS * (1 + (t - 0.25) * 0.16);
       ps.sprite.scale.set(s, s, 1);
-      ps.sprite.position.y = ps.baseY + t * 0.45;
+      ps.sprite.position.y = ps.baseY + t * 0.42;
       ps.sprite.material.opacity = t > 0.6 ? (1 - t) / 0.4 : 1;
       if (t >= 1) {
         this.fxGroup.remove(ps.sprite);
@@ -1062,7 +1253,6 @@ export class Uno3DStage {
       }
     }
 
-    // Smooth draw pile hover lift
     const drawTargetY = this.hoveredDraw && this.canDrawNow && !this.activeStep ? 0.16 : 0.02;
     this.drawPileGroup.position.y = THREE.MathUtils.lerp(
       this.drawPileGroup.position.y,
@@ -1070,26 +1260,32 @@ export class Uno3DStage {
       dt * 12
     );
 
-    // Subtle idle float & hover lift on playable cards
+    // Natural radial hover pull-out along the fan angle so you can inspect overlapping cards cleanly!
+    this.haloMat.opacity = 0.72 + Math.sin(this.elapsedTotal * 5) * 0.22;
     for (let i = 0; i < this.handEntries.length; i++) {
       const entry = this.handEntries[i];
-      const hovered = entry.card.id === this.hoveredCardId && entry.playable && !this.activeStep;
-      const idleBob = entry.playable && !this.activeStep ? Math.sin(this.elapsedTotal * 3 + i * 0.5) * 0.03 : 0;
-      const targetY = entry.basePos.y + idleBob + (hovered ? 0.38 : 0);
-      const targetScale = hovered || entry.selected ? 0.96 : 0.84;
-      entry.mesh.position.y = THREE.MathUtils.lerp(entry.mesh.position.y, targetY, dt * 14);
-      const s = THREE.MathUtils.lerp(entry.mesh.scale.x, targetScale, dt * 14);
-      entry.mesh.scale.set(s, s, s);
+      const hovered = entry.card.id === this.hoveredCardId && !this.activeStep;
+      const idleBob =
+        entry.playable && !this.activeStep ? Math.sin(this.elapsedTotal * 3 + i * 0.5) * 0.03 : 0;
+      const pull = hovered ? (entry.playable ? 0.5 : 0.32) : 0;
+      const targetX = entry.basePos.x + Math.sin(entry.baseAngle) * pull * 0.45;
+      const targetY = entry.basePos.y + idleBob + Math.cos(entry.baseAngle) * pull;
+      const targetZ = entry.basePos.z + (hovered ? 0.14 : 0);
+      const targetScale = hovered || entry.selected ? 0.98 : 0.86;
+      entry.group.position.x = THREE.MathUtils.lerp(entry.group.position.x, targetX, dt * 14);
+      entry.group.position.y = THREE.MathUtils.lerp(entry.group.position.y, targetY, dt * 14);
+      entry.group.position.z = THREE.MathUtils.lerp(entry.group.position.z, targetZ, dt * 14);
+      const s = THREE.MathUtils.lerp(entry.group.scale.x, targetScale, dt * 14);
+      entry.group.scale.set(s, s, s);
     }
 
-    // Subtle camera impact shake
     if (this.cameraShake > 0.002) {
-      this.controls.target.x = (Math.random() - 0.5) * this.cameraShake;
-      this.controls.target.y = 0.55 + (Math.random() - 0.5) * this.cameraShake * 0.6;
+      this.controls.target.x = this.defaultCamTarget.x + (Math.random() - 0.5) * this.cameraShake;
+      this.controls.target.y =
+        this.defaultCamTarget.y + (Math.random() - 0.5) * this.cameraShake * 0.5;
       this.cameraShake = THREE.MathUtils.lerp(this.cameraShake, 0, dt * 10);
     } else {
-      this.controls.target.x = THREE.MathUtils.lerp(this.controls.target.x, 0, dt * 8);
-      this.controls.target.y = THREE.MathUtils.lerp(this.controls.target.y, 0.55, dt * 8);
+      this.controls.target.lerp(this.defaultCamTarget, dt * 8);
     }
 
     this.controls.update();
@@ -1097,8 +1293,8 @@ export class Uno3DStage {
   };
 
   resetCamera(): void {
-    this.camera.position.set(0, 6.1, 9.6);
-    this.controls.target.set(0, 0.55, 0.35);
+    this.camera.position.copy(this.defaultCamPos);
+    this.controls.target.copy(this.defaultCamTarget);
     this.controls.update();
   }
 
@@ -1116,9 +1312,12 @@ export class Uno3DStage {
     this.clearGroup(this.opponentsGroup);
     this.clearGroup(this.handGroup);
     this.clearGroup(this.fxGroup);
-    this.cardGeo.dispose();
-    this.edgeMat.dispose();
-    this.backMat.dispose();
+    this.cardCoreGeo.dispose();
+    this.cardFaceGeo.dispose();
+    this.cardHaloGeo.dispose();
+    this.coreMat.dispose();
+    this.backFaceMat.dispose();
+    this.haloMat.dispose();
     this.glowRingMat.dispose();
     this.arrowRingMat.dispose();
     this.drawCountSprite.material.dispose();

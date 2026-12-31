@@ -1841,8 +1841,8 @@ export default function App() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#16191F] text-[#F2F4F7] select-none">
-      {/* Live 3D Stage or 2D Fallback */}
-      {show3D ? (
+      {/* Live 3D Stage or 2D Fallback (unmount while in UNO to avoid dual WebGL contexts) */}
+      {activeGame === 'vibepoly' && (show3D ? (
         <BoardStageCanvas
           gameState={gameState}
           events={eventBatch.events}
@@ -1870,7 +1870,7 @@ export default function App() {
           selectedSpaceIndex={selectedSpaceIndex}
           onSelectSpace={(idx) => setSelectedSpaceIndex(idx)}
         />
-      )}
+      ))}
 
       {/* Lobby Overlay */}
       {activeGame === 'uno' && (
