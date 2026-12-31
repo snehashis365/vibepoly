@@ -132,6 +132,8 @@ export class VibePolyStage {
   private upgradePopScales: number[] = new Array(40).fill(1);
   private proxyMeshes: THREE.Mesh[] = [];
   private hoverRing: THREE.Mesh;
+  private selectedRing: THREE.Mesh;
+  private selectedSpaceIndex: number | null = null;
 
   private tokenMeshes = new Map<
     string,
@@ -165,6 +167,8 @@ export class VibePolyStage {
   private pingAnim: PingAnim | null = null;
   private cameraGoal: CameraGoal | null = null;
   private preAuctionCamera: CameraGoal | null = null;
+  private auctionCameraOverridden = false;
+  private lastDiceCenter = { x: -3.15, z: 3.95 };
   private wasInAuction = false;
   private activePreset: CameraPreset = 'overview';
   private titleOrbitEnabled = true;
@@ -277,6 +281,9 @@ export class VibePolyStage {
       // Manual input always wins immediately
       this.cameraGoal = null;
       this.titleOrbitEnabled = false;
+      if (this.wasInAuction) {
+        this.auctionCameraOverridden = true;
+      }
     });
 
     // Procedural texture atlases (repaints automatically as real-life internet brand logos load)
@@ -295,6 +302,8 @@ export class VibePolyStage {
 
     // Build tabletop & board
     this.hoverRing = this.buildBoardAndTable();
+    this.selectedRing = this.buildSelectionFrame();
+    this.scene.add(this.selectedRing);
 
     // Active player locator beacon (double high-contrast ground halo under the elevated chess pawn)
     this.activeBeacon = new THREE.Group();
@@ -629,21 +638,69 @@ export class VibePolyStage {
       this.proxyMeshes.push(proxy);
     }
 
-    // Hover highlight frame
+    // Hover highlight frame (high-contrast gold tint)
     const hover = new THREE.Mesh(
       new THREE.PlaneGeometry(1.78, 3.0),
       new THREE.MeshBasicMaterial({
-        color: '#D4A14A',
+        color: '#F5C451',
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.32,
         depthWrite: false,
       })
     );
     hover.rotation.x = -Math.PI / 2;
     hover.visible = false;
-    hover.position.y = BOARD_TOP_Y + 0.026;
+    hover.position.y = BOARD_TOP_Y + 0.028;
     this.scene.add(hover);
     return hover;
+  }
+
+  private buildSelectionFrame(): THREE.Mesh {
+    const hw = 1.78 / 2;
+    const hd = 3.0 / 2;
+    const t = 0.095;
+    const shape = new THREE.Shape();
+    shape.moveTo(-hw, -hd);
+    shape.lineTo(hw, -hd);
+    shape.lineTo(hw, hd);
+    shape.lineTo(-hw, hd);
+    shape.closePath();
+    const hole = new THREE.Path();
+    hole.moveTo(-hw + t, -hd + t);
+    hole.lineTo(hw - t, -hd + t);
+    hole.lineTo(hw - t, hd - t);
+    hole.lineTo(-hw + t, hd - t);
+    hole.closePath();
+    shape.holes.push(hole);
+    const mesh = new THREE.Mesh(
+      new THREE.ShapeGeometry(shape),
+      new THREE.MeshBasicMaterial({
+        color: '#FDE047',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = BOARD_TOP_Y + 0.036;
+    mesh.visible = false;
+    return mesh;
+  }
+
+  public setSelectedSpace(spaceIndex: number | null) {
+    if (this.selectedSpaceIndex === spaceIndex) return;
+    this.selectedSpaceIndex = spaceIndex;
+    if (spaceIndex === null || spaceIndex < 0 || spaceIndex >= BOARD_LAYOUT.length) {
+      this.selectedRing.visible = false;
+    } else {
+      const tile = BOARD_LAYOUT[spaceIndex];
+      this.selectedRing.visible = true;
+      this.selectedRing.position.set(tile.x, BOARD_TOP_Y + 0.036, tile.z);
+      this.selectedRing.rotation.z = tile.rotY;
+      this.selectedRing.scale.set(tile.width / 1.78, tile.depth / 3.0, 1);
+    }
+    this.requestRender();
   }
 
   public setTitleOrbit(enabled: boolean) {
@@ -681,46 +738,57 @@ export class VibePolyStage {
     return Math.max(fitDistH, fitDistV);
   }
 
+  private computeFollowGoalForPos(wx: number, wz: number, inwardX: number, inwardZ: number): CameraGoal {
+    const isPortrait = this.camera.aspect < 1.1;
+    const dist = isPortrait ? 17.5 : 11.8;
+    const y = isPortrait ? 15.2 : 11.2;
+    return {
+      position: new THREE.Vector3(wx - inwardX * dist * 0.72, y, wz - inwardZ * dist * 0.72),
+      target: new THREE.Vector3(wx * 0.78, BOARD_TOP_Y + 0.4, wz * 0.78),
+    };
+  }
+
   private computePresetGoal(preset: CameraPreset): CameraGoal {
     const isPortrait = this.camera.aspect < 1.1;
     if (preset === 'topdown') {
       // Straight overhead Bird's-Eye framing all 40 spaces unobstructed
       const baseY = 42;
       const y = isPortrait ? Math.max(baseY, this.getPortraitFitDistance() * 1.08) : baseY;
+      const zBias = isPortrait ? -0.6 : 0.4;
       return {
-        position: new THREE.Vector3(0, y, 0.8),
-        target: new THREE.Vector3(0, 0.4, 0.4),
+        position: new THREE.Vector3(0, y, zBias + 0.4),
+        target: new THREE.Vector3(0, 0.4, zBias),
       };
     }
     if (preset === 'dice') {
+      const { x, z } = this.lastDiceCenter;
       return {
-        position: new THREE.Vector3(-2.8, 13.5, 13.5),
-        target: new THREE.Vector3(-2.8, BOARD_TOP_Y + 0.4, 3.6),
+        position: new THREE.Vector3(x + 0.6, isPortrait ? 15.5 : 12.2, z + (isPortrait ? 10.5 : 8.8)),
+        target: new THREE.Vector3(x, BOARD_TOP_Y + 0.35, z),
       };
     }
     if (preset === 'follow' && this.currentState) {
       const activeId = this.currentState.turnOrder[this.currentState.activePlayerIndex];
       const player = this.currentState.players.find((p) => p.id === activeId);
       if (player) {
+        const entry = this.tokenMeshes.get(player.id);
         const tile = BOARD_LAYOUT[player.position];
-        const dist = isPortrait ? 18 : 12;
-        return {
-          position: new THREE.Vector3(
-            tile.x - tile.inwardX * dist * 0.72,
-            isPortrait ? 15.5 : 11.5,
-            tile.z - tile.inwardZ * dist * 0.72
-          ),
-          target: new THREE.Vector3(tile.x * 0.7, BOARD_TOP_Y + 0.4, tile.z * 0.7),
-        };
+        const wx = entry ? entry.group.position.x : tile.x;
+        const wz = entry ? entry.group.position.z : tile.z;
+        // Smooth radial inward direction avoids jarring flips on corner tiles
+        const radialLen = Math.hypot(wx, wz);
+        const inX = radialLen > 0.5 ? -wx / radialLen : tile.inwardX;
+        const inZ = radialLen > 0.5 ? -wz / radialLen : tile.inwardZ;
+        return this.computeFollowGoalForPos(wx, wz, inX, inZ);
       }
     }
-    // Overview: exact desktop/landscape hero angle; aspect-scaled when portrait
+    // Overview: exact desktop/landscape hero angle; aspect-scaled & HUD-balanced when portrait
     if (isPortrait) {
       const baseLen = Math.hypot(32, 26.5);
       const scale = Math.max(1, (this.getPortraitFitDistance() * 1.15) / baseLen);
       return {
         position: new THREE.Vector3(0, 32 * scale, 26.5 * scale),
-        target: new THREE.Vector3(0, 0.2, 0.4),
+        target: new THREE.Vector3(0, 0.2, -0.5),
       };
     }
     return {
@@ -755,11 +823,14 @@ export class VibePolyStage {
 
     const inAuction = state.phase === 'auction' && Boolean(state.activeAuction);
     if (this.wasInAuction && !inAuction && this.preAuctionCamera) {
-      this.cameraGoal = {
-        position: this.preAuctionCamera.position.clone(),
-        target: this.preAuctionCamera.target.clone(),
-      };
+      if (!this.auctionCameraOverridden) {
+        this.cameraGoal = {
+          position: this.preAuctionCamera.position.clone(),
+          target: this.preAuctionCamera.target.clone(),
+        };
+      }
       this.preAuctionCamera = null;
+      this.auctionCameraOverridden = false;
     }
     this.wasInAuction = inAuction;
 
@@ -920,6 +991,9 @@ export class VibePolyStage {
         if (nextP && !nextP.bankrupt) {
           const slot = this.findPlayerSlot(state, nextP.id, nextP.position);
           this.spawnPing(slot.x, slot.z, nextP.accentColor, 0.9);
+          if (this.activePreset === 'follow' && !this.titleOrbitEnabled) {
+            this.cameraGoal = this.computePresetGoal('follow');
+          }
         }
       } else if (ev.type === 'SPACE_BOUGHT') {
         const tile = BOARD_LAYOUT[ev.spaceIndex];
@@ -930,11 +1004,24 @@ export class VibePolyStage {
             position: this.camera.position.clone(),
             target: this.controls.target.clone(),
           };
+          this.auctionCameraOverridden = false;
         }
         const tile = BOARD_LAYOUT[ev.spaceIndex];
+        const isPortrait = this.camera.aspect < 1.1;
+        const dist = isPortrait ? 11.5 : 8.5;
+        const camY = isPortrait ? 11.5 : 9.2;
+        // Offset target slightly downward in world-Z/inward so the tile sits cleanly above AuctionBar
         this.cameraGoal = {
-          position: new THREE.Vector3(tile.x - tile.inwardX * 8, 9.5, tile.z - tile.inwardZ * 8),
-          target: new THREE.Vector3(tile.x, BOARD_TOP_Y + 0.2, tile.z),
+          position: new THREE.Vector3(
+            tile.x - tile.inwardX * dist,
+            camY,
+            tile.z - tile.inwardZ * dist
+          ),
+          target: new THREE.Vector3(
+            tile.x + tile.inwardX * 0.4,
+            BOARD_TOP_Y - (isPortrait ? 1.1 : 0.7),
+            tile.z + tile.inwardZ * 0.4
+          ),
         };
       }
     }
@@ -1002,6 +1089,10 @@ export class VibePolyStage {
 
   private startDiceAnimation(die1: number, die2: number, animSeed: number) {
     const spots = computeDiceLandingSpots(animSeed);
+    this.lastDiceCenter = { x: spots.center.x, z: spots.center.z };
+    if (this.activePreset === 'dice' && !this.titleOrbitEnabled) {
+      this.cameraGoal = this.computePresetGoal('dice');
+    }
     this.diceAnim = {
       die1,
       die2,
@@ -1177,6 +1268,11 @@ export class VibePolyStage {
       const dt = Math.min(Math.max(rawDt, 0.001), this.isSoftwareGl ? 0.2 : 0.1);
 
       const keepGoing = this.stepAnimations(dt);
+      // Keep pan target within board footprint so players can never lose the board off-screen
+      const maxPan = BOARD_SIZE * 0.54;
+      this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -maxPan, maxPan);
+      this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -maxPan, maxPan);
+      this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, -1.5, 2.0);
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
 
@@ -1340,6 +1436,15 @@ export class VibePolyStage {
             this.spawnPing(target.x, target.z, entry.color, 0.95);
           }
         }
+        // Continuously track the hopping token when Follow camera is active
+        if (this.activePreset === 'follow' && !this.titleOrbitEnabled) {
+          const wx = entry.group.position.x;
+          const wz = entry.group.position.z;
+          const radialLen = Math.hypot(wx, wz);
+          const inX = radialLen > 0.5 ? -wx / radialLen : 0;
+          const inZ = radialLen > 0.5 ? -wz / radialLen : -1;
+          this.cameraGoal = this.computeFollowGoalForPos(wx, wz, inX, inZ);
+        }
         this.updateActiveBeacon();
         active = true;
       }
@@ -1457,6 +1562,8 @@ export class VibePolyStage {
     });
     this.pingRing.geometry.dispose();
     (this.pingRing.material as THREE.Material).dispose();
+    this.selectedRing.geometry.dispose();
+    (this.selectedRing.material as THREE.Material).dispose();
     this.tileAtlas.cancelPending();
     this.tileAtlas.texture.dispose();
     this.centerTex.dispose();

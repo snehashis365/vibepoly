@@ -12,6 +12,7 @@ interface BoardStageCanvasProps {
   cameraPreset: CameraPreset;
   cameraTrigger: number;
   titleOrbit: boolean;
+  selectedSpaceIndex?: number | null;
   onSelectSpace: (spaceIndex: number) => void;
   onWebGLContextLost: () => void;
   onMovementComplete?: () => void;
@@ -27,6 +28,7 @@ export function BoardStageCanvas({
   cameraPreset,
   cameraTrigger,
   titleOrbit,
+  selectedSpaceIndex = null,
   onSelectSpace,
   onWebGLContextLost,
   onMovementComplete,
@@ -82,6 +84,10 @@ export function BoardStageCanvas({
   useEffect(() => {
     stageRef.current?.setTitleOrbit(titleOrbit);
   }, [titleOrbit]);
+
+  useEffect(() => {
+    stageRef.current?.setSelectedSpace(selectedSpaceIndex);
+  }, [selectedSpaceIndex]);
 
   return (
     <div

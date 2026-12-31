@@ -241,6 +241,7 @@ export function BottomDock({
               [
                 ['overview', 'Overview'],
                 ['follow', 'Follow'],
+                ['dice', 'Dice'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -357,21 +358,21 @@ export function BottomDock({
             </div>
 
             {!view2D && (
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
                     onToggleBirdEye();
                     setMobileToolsOpen(false);
                   }}
-                  className={`flex items-center justify-center gap-1 min-h-[38px] px-2 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  className={`flex items-center justify-center gap-1 min-h-[38px] px-1.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
                     cameraPreset === 'topdown'
                       ? 'bg-[#D4A14A] text-[#16191F] border-[#D4A14A]'
                       : 'bg-[#212630] text-[#F2F4F7] border-[#2D333D]'
                   }`}
                 >
-                  <Compass className="w-3.5 h-3.5" />
-                  <span>Bird&apos;s-Eye</span>
+                  <Compass className="w-3 h-3 shrink-0" />
+                  <span>Bird</span>
                 </button>
                 <button
                   type="button"
@@ -379,7 +380,7 @@ export function BottomDock({
                     onCameraPreset('overview');
                     setMobileToolsOpen(false);
                   }}
-                  className={`min-h-[38px] px-2 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                  className={`min-h-[38px] px-1.5 rounded-lg text-[10px] font-semibold border cursor-pointer ${
                     cameraPreset === 'overview'
                       ? 'bg-[#2B3341] text-[#D4A14A] border-[#D4A14A]/50'
                       : 'bg-[#212630] text-[#CBD5E1] border-[#2D333D]'
@@ -393,13 +394,27 @@ export function BottomDock({
                     onCameraPreset('follow');
                     setMobileToolsOpen(false);
                   }}
-                  className={`min-h-[38px] px-2 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                  className={`min-h-[38px] px-1.5 rounded-lg text-[10px] font-semibold border cursor-pointer ${
                     cameraPreset === 'follow'
                       ? 'bg-[#2B3341] text-[#D4A14A] border-[#D4A14A]/50'
                       : 'bg-[#212630] text-[#CBD5E1] border-[#2D333D]'
                   }`}
                 >
                   Follow
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onCameraPreset('dice');
+                    setMobileToolsOpen(false);
+                  }}
+                  className={`min-h-[38px] px-1.5 rounded-lg text-[10px] font-semibold border cursor-pointer ${
+                    cameraPreset === 'dice'
+                      ? 'bg-[#2B3341] text-[#D4A14A] border-[#D4A14A]/50'
+                      : 'bg-[#212630] text-[#CBD5E1] border-[#2D333D]'
+                  }`}
+                >
+                  Dice
                 </button>
               </div>
             )}

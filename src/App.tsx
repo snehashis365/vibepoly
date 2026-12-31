@@ -1756,6 +1756,7 @@ export default function App() {
           cameraPreset={cameraPreset}
           cameraTrigger={cameraTrigger}
           titleOrbit={gameState.phase === 'lobby'}
+          selectedSpaceIndex={selectedSpaceIndex}
           onSelectSpace={(idx) => setSelectedSpaceIndex(idx)}
           onWebGLContextLost={() => {
             setWebglLost(true);
