@@ -102,6 +102,12 @@ In the Lobby profile panel:
 
 ---
 
+## Experimental: Card Game (UNO)
+
+An experimental 2–8 player 3D card game (**UNO**) is currently included using similar Cloudflare Durable Object WebSocket logic (with server-side hidden hands, shared VibePoly profile & avatar, stacking/house-rule toggles, and a 2D fallback). It can be opened directly via `#uno` or `?game=uno` and will be moved to its own dedicated repository in the future.
+
+---
+
 ## Tech Stack
 
 | Layer | Technology | Role |
