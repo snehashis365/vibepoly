@@ -71,7 +71,7 @@ export function DeedModal({
       aria-label={`${space.name} title deed`}
     >
       <div
-        className="w-full max-w-[392px] max-h-[88dvh] overflow-y-auto rounded-t-2xl md:rounded-xl pb-[env(safe-area-inset-bottom)] md:pb-0 bg-[#F4F1EA] text-[#181B22] border border-[#262A32] shadow-2xl"
+        className="vp-modal-in w-full max-w-[392px] max-h-[88dvh] overflow-y-auto rounded-t-2xl md:rounded-xl pb-[env(safe-area-inset-bottom)] md:pb-0 bg-[#F4F1EA] text-[#181B22] border border-[#262A32] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div

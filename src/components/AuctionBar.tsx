@@ -46,14 +46,14 @@ export function AuctionBar({ state, actingPlayerId, onBid, onPass, onExpire }: A
   const minBid = auction.highestBid > 0 ? auction.highestBid + 100 : startBid;
   const quickBids =
     auction.highestBid > 0
-      ? [minBid, auction.highestBid + 500, auction.highestBid + 1000]
+      ? [minBid, auction.highestBid + 500, auction.highestBid + 1000, auction.highestBid + 2000]
       : [startBid, startBid + 400, startBid + 900];
 
   const totalDurationSec = getAuctionDurationSec(state);
   const progressPct = Math.max(0, Math.min(100, ((auction.endsAt - now) / (totalDurationSec * 1000)) * 100));
 
   return (
-    <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(660px,95vw)] rounded-xl bg-[#151920]/96 border border-[#D4A14A]/70 shadow-2xl px-3.5 md:px-4 py-3 text-[#F2F4F7] pointer-events-auto overflow-hidden">
+    <div className="vp-bar-in fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(680px,95vw)] rounded-xl bg-[#151920]/96 border border-[#D4A14A]/70 shadow-2xl px-3.5 md:px-4 py-3 text-[#F2F4F7] pointer-events-auto overflow-hidden">
       <div className="absolute top-0 left-0 right-0 h-1 bg-[#262B35]">
         <div
           className={`h-full transition-all duration-200 ${
@@ -88,6 +88,34 @@ export function AuctionBar({ state, actingPlayerId, onBid, onPass, onExpire }: A
             {secondsLeft}s
           </span>
         </div>
+      </div>
+
+      {/* Bidder status chips */}
+      <div className="flex flex-wrap items-center gap-1.5 pt-2">
+        {state.players
+          .filter((p) => !p.bankrupt)
+          .map((p) => {
+            const passed = auction.passedPlayerIds.includes(p.id);
+            const isLeader = auction.highestBidderId === p.id;
+            return (
+              <span
+                key={p.id}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  isLeader
+                    ? 'bg-[#D4A14A]/20 border-[#D4A14A] text-[#FDE68A]'
+                    : passed
+                      ? 'bg-[#181C24] border-[#262C37] text-[#64748B] line-through'
+                      : 'bg-[#1D222C] border-[#2D333D] text-[#CBD5E1]'
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: passed ? '#475569' : p.accentColor }}
+                />
+                <span>{p.name}</span>
+              </span>
+            );
+          })}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5">

@@ -250,8 +250,8 @@ export function LobbyModal({
     : undefined;
 
   return (
-    <div className="fixed inset-0 z-30 flex items-end md:items-center justify-center p-0 md:p-4 pointer-events-none">
-      <div className="w-full max-w-[940px] max-h-[94dvh] md:max-h-[96vh] flex flex-col rounded-t-2xl md:rounded-2xl bg-[#151920]/96 border-t border-x md:border border-[#2D333D] shadow-2xl overflow-hidden pointer-events-auto">
+    <div className="fixed inset-0 z-30 flex items-end md:items-center justify-center p-0 md:p-4 md:pt-12 pointer-events-none">
+      <div className="w-full max-w-[940px] max-h-[94dvh] md:max-h-[calc(96vh-3rem)] flex flex-col rounded-t-2xl md:rounded-2xl bg-[#151920]/96 border-t border-x md:border border-[#2D333D] shadow-2xl overflow-hidden pointer-events-auto">
         {/* Title header + Mode Switcher */}
         <div className="px-4 md:px-5 py-3 border-b border-[#2D333D] flex flex-wrap items-center justify-between gap-2.5 md:gap-3">
           <div>

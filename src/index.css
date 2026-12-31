@@ -70,3 +70,34 @@ input[type="range"].vp-slider::-moz-range-thumb {
   cursor: pointer;
   border: 2px solid #16191f;
 }
+
+/* Snappy entrance animations for prompts, modals & floating bars */
+@keyframes vpModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vpBarIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.vp-modal-in {
+  animation: vpModalIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vp-bar-in {
+  animation: vpBarIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}

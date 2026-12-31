@@ -23,6 +23,7 @@ import { DebtModal } from './components/DebtModal';
 import { DeedModal } from './components/DeedModal';
 import { LobbyModal } from './components/LobbyModal';
 import { MobileFocusSpaceCard } from './components/MobileFocusSpaceCard';
+import { PropertyPromptBar } from './components/PropertyPromptBar';
 import { RentModal, type RentPopupData } from './components/RentModal';
 import { SoundboardPane } from './components/SoundboardPane';
 import { RosterTradeDrawer } from './components/RosterTradeDrawer';
@@ -343,7 +344,7 @@ export default function App() {
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 7800);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4200);
   }, []);
 
   const applyAction = useCallback(
@@ -787,7 +788,7 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [gameState.phase, gameState.turnDeadline, applyAction]);
 
-  // Keyboard shortcuts: H hides/shows HUD, Escape closes overlays
+  // Keyboard shortcuts: H hides/shows HUD, Escape closes/minimizes overlays, Space/Enter runs primary CTA
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -800,16 +801,55 @@ export default function App() {
       if (e.key === 'Escape') {
         if (selectedSpaceIndex !== null) setSelectedSpaceIndex(null);
         else if (tradeTarget) setTradeTarget(null);
-        else if (rentPopup) setRentPopup(null);
+        else if (gameState.activeCard && !isAnimatingMove) {
+          applyAction(
+            { type: 'DISMISS_CARD', playerId: actingPlayerId ?? gameState.activeCard.playerId },
+            isNetworkMode(gameState.mode)
+          );
+        } else if (rentPopup) setRentPopup(null);
+        else if (debtModalOpen) setDebtModalOpen(false);
         return;
       }
       if (!typing && gameState.phase !== 'lobby' && (e.key === 'h' || e.key === 'H')) {
         setHudHidden((prev) => !prev);
+        return;
+      }
+      if (!typing && (e.key === ' ' || e.key === 'Enter') && gameState.phase !== 'lobby' && gameState.phase !== 'game_over') {
+        // Never hijack keyboard activation when focus is already on a button/link
+        if (target && (target.tagName === 'BUTTON' || target.tagName === 'A')) return;
+        if (isAnimatingMove) return;
+        if (gameState.activeCard) {
+          e.preventDefault();
+          applyAction(
+            { type: 'DISMISS_CARD', playerId: actingPlayerId ?? gameState.activeCard.playerId },
+            isNetworkMode(gameState.mode)
+          );
+        } else if (rentPopup) {
+          e.preventDefault();
+          setRentPopup(null);
+        } else if (isMyTurn && gameState.phase === 'action' && gameState.pendingBuySpaceIndex !== null && actingPlayerId) {
+          const sp = gameState.spaces[gameState.pendingBuySpaceIndex];
+          const me = gameState.players.find((p) => p.id === actingPlayerId);
+          if (sp && me && me.cash >= sp.price) {
+            e.preventDefault();
+            applyAction({ type: 'BUY_PROPERTY', playerId: actingPlayerId, now: Date.now() }, true);
+          }
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [gameState.phase, selectedSpaceIndex, tradeTarget, rentPopup]);
+  }, [
+    gameState,
+    selectedSpaceIndex,
+    tradeTarget,
+    rentPopup,
+    debtModalOpen,
+    isAnimatingMove,
+    isMyTurn,
+    actingPlayerId,
+    applyAction,
+  ]);
 
   // Auto-collapse side drawers when viewport shrinks/rotates below desktop width (1200px)
   useEffect(() => {
@@ -2309,6 +2349,33 @@ export default function App() {
               })}
             </div>
           )}
+
+          {/* Landed Property Purchase Prompt (shows logo, price, rent & Full Set badge) */}
+          {!isAnimatingMove &&
+            !hudHidden &&
+            gameState.phase === 'action' &&
+            gameState.pendingBuySpaceIndex !== null &&
+            isMyTurn &&
+            !gameState.activeCard &&
+            !rentPopup &&
+            actingPlayerId && (
+              <PropertyPromptBar
+                state={gameState}
+                onInspect={(idx) => setSelectedSpaceIndex(idx)}
+                onBuy={() =>
+                  applyAction(
+                    { type: 'BUY_PROPERTY', playerId: actingPlayerId, now: Date.now() },
+                    true
+                  )
+                }
+                onDecline={() =>
+                  applyAction(
+                    { type: 'DECLINE_PROPERTY', playerId: actingPlayerId, now: Date.now() },
+                    true
+                  )
+                }
+              />
+            )}
 
           {/* Auction Overlay Bar (waits until piece finishes hopping) */}
           {!isAnimatingMove && gameState.phase === 'auction' && gameState.activeAuction && actingPlayerId && (

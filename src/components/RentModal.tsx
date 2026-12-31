@@ -99,7 +99,7 @@ export function RentModal({
       onClick={onDismiss}
     >
       <div
-        className="w-full max-w-[390px] rounded-2xl bg-[#FFFDF7] text-[#181B22] border-2 shadow-2xl overflow-hidden relative"
+        className="vp-modal-in w-full max-w-[390px] rounded-2xl bg-[#FFFDF7] text-[#181B22] border-2 shadow-2xl overflow-hidden relative"
         style={{ borderColor: space.color }}
         onClick={(e) => e.stopPropagation()}
       >

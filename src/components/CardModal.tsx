@@ -40,7 +40,7 @@ export function CardModal({
       aria-label={view.headline}
     >
       <div
-        className="w-full max-w-[390px] rounded-2xl bg-[#FFFDF7] text-[#181B22] border-2 shadow-2xl overflow-hidden"
+        className="vp-modal-in w-full max-w-[390px] rounded-2xl bg-[#FFFDF7] text-[#181B22] border-2 shadow-2xl overflow-hidden"
         style={{ borderColor: accent }}
       >
         <div

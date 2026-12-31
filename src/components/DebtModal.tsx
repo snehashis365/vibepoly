@@ -60,7 +60,7 @@ export function DebtModal({
       aria-modal="true"
       aria-label="Debt settlement"
     >
-      <div className="w-full max-w-[490px] max-h-[90dvh] md:max-h-[90vh] flex flex-col rounded-t-2xl md:rounded-2xl pb-[env(safe-area-inset-bottom)] md:pb-0 bg-[#151920] border-t-2 border-x-2 md:border-2 border-[#F59E0B]/70 shadow-2xl overflow-hidden text-[#F2F4F7]">
+      <div className="vp-modal-in w-full max-w-[490px] max-h-[90dvh] md:max-h-[90vh] flex flex-col rounded-t-2xl md:rounded-2xl pb-[env(safe-area-inset-bottom)] md:pb-0 bg-[#151920] border-t-2 border-x-2 md:border-2 border-[#F59E0B]/70 shadow-2xl overflow-hidden text-[#F2F4F7]">
         {/* Header */}
         <div className="px-5 py-3.5 bg-gradient-to-r from-[#451A03] via-[#78350F] to-[#451A03] border-b border-[#F59E0B]/40 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
