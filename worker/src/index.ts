@@ -1,4 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
+import { UnoRoom } from './unoRoom';
+export { UnoRoom };
 import { RULES_PRESETS } from '../../src/game/boardData';
 import {
   decideBotAuctionAction,
@@ -24,6 +26,7 @@ import type {
 
 export interface Env {
   ROOMS: DurableObjectNamespace<VibePolyRoom>;
+  UNO_ROOMS: DurableObjectNamespace<UnoRoom>;
 }
 
 interface WsAttachment {
@@ -452,6 +455,15 @@ export default {
       });
     }
     const url = new URL(request.url);
+    const unoMatch = url.pathname.match(/^\/uno\/room\/([a-zA-Z0-9_-]+)/);
+    if (unoMatch) {
+      const unoRoomId = unoMatch[1];
+      const id = env.UNO_ROOMS.idFromName(unoRoomId);
+      const stub = env.UNO_ROOMS.get(id);
+      const forwardUrl = new URL(request.url);
+      forwardUrl.searchParams.set('room', unoRoomId);
+      return stub.fetch(new Request(forwardUrl.toString(), request));
+    }
     const match = url.pathname.match(/^\/room\/([a-zA-Z0-9_-]+)/);
     const roomId = match?.[1] || url.searchParams.get('room');
     if (!roomId) {

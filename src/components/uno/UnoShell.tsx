@@ -1,0 +1,221 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { generateRoomSlug } from '../../game/rng';
+import type { LocalProfile } from '../../game/types';
+import { soundEngine } from '../../services/audio';
+import { setRoomHash } from '../../services/profile';
+import { UnoCloudClient } from '../../services/unoCloud';
+import type { UnoAction, UnoClientView, UnoLogEvent } from '../../uno/types';
+import { UnoLobbyModal } from './UnoLobbyModal';
+import { UnoTable } from './UnoTable';
+
+interface UnoShellProps {
+  profile: LocalProfile;
+  cloudServerUrl: string;
+  initialRoomId?: string | null;
+  onExitToVibePoly: () => void;
+}
+
+function playUnoEventAudio(ev: UnoLogEvent): void {
+  switch (ev.kind) {
+    case 'play':
+      soundEngine.playCardSnap();
+      break;
+    case 'draw':
+      if ((ev.amount ?? 1) >= 2) {
+        soundEngine.playCardPenalty();
+      } else {
+        soundEngine.playCardDraw();
+      }
+      break;
+    case 'skip':
+      soundEngine.playCardSkip();
+      break;
+    case 'reverse':
+      soundEngine.playCardReverse();
+      break;
+    case 'draw2':
+    case 'stack':
+      soundEngine.playCardPenalty();
+      break;
+    case 'wild':
+      soundEngine.playWildChime();
+      break;
+    case 'wild4':
+      soundEngine.playWildChime();
+      soundEngine.playCardPenalty();
+      break;
+    case 'uno':
+      soundEngine.playUnoShout();
+      break;
+    case 'catch':
+      soundEngine.playUnoCatch();
+      break;
+    case 'challenge_win':
+      soundEngine.playBuy();
+      break;
+    case 'challenge_fail':
+      soundEngine.playCardPenalty();
+      break;
+    case 'round_over':
+    case 'game_over':
+      soundEngine.playVictory();
+      break;
+    default:
+      break;
+  }
+}
+
+export const UnoShell: React.FC<UnoShellProps> = ({
+  profile,
+  cloudServerUrl,
+  initialRoomId = null,
+  onExitToVibePoly,
+}) => {
+  const [roomState, setRoomState] = useState<UnoClientView | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<string>('idle');
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [latestToast, setLatestToast] = useState<string | null>(null);
+  const [muted, setMuted] = useState(() => soundEngine.isMuted());
+  const clientRef = useRef<UnoCloudClient | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const autoJoinedRef = useRef(false);
+
+  const showToast = useCallback((text: string) => {
+    setLatestToast(text);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setLatestToast(null), 2800);
+  }, []);
+
+  const leaveRoom = useCallback(async () => {
+    const client = clientRef.current;
+    clientRef.current = null;
+    if (client) await client.leave();
+    setRoomState(null);
+    setConnectionStatus('idle');
+    setJoinError(null);
+    if (typeof window !== 'undefined' && window.location.hash.includes('uno=')) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
+
+  const connectToRoom = useCallback(
+    async (roomId: string, isCreator: boolean) => {
+      await leaveRoom();
+      setJoinError(null);
+      setConnectionStatus('connecting');
+
+      const client = new UnoCloudClient(roomId, cloudServerUrl, profile, {
+        onState: (nextState, events) => {
+          setRoomState(nextState);
+          if (events.length > 0) {
+            const last = events[events.length - 1];
+            showToast(last.message);
+            for (const ev of events) {
+              playUnoEventAudio(ev);
+            }
+          }
+        },
+        onSoundboard: (msg) => {
+          soundEngine.playSoundboardClip(msg.soundId);
+          showToast(`${msg.senderName} played a sound`);
+        },
+        onStatusChange: (status) => {
+          setConnectionStatus(status);
+        },
+        onError: (msg) => {
+          showToast(msg);
+          setJoinError(msg);
+        },
+      });
+      clientRef.current = client;
+
+      const res = await client.connect(isCreator);
+      if (!res.ok) {
+        clientRef.current = null;
+        setJoinError(
+          res.reason === 'not_found'
+            ? `UNO room "${roomId}" was not found.`
+            : 'Could not reach the cloud game server.'
+        );
+        return;
+      }
+      setRoomHash(roomId, 'uno');
+    },
+    [cloudServerUrl, leaveRoom, profile, showToast]
+  );
+
+  // Auto-join if opened via #uno=... invite link
+  useEffect(() => {
+    if (initialRoomId && !autoJoinedRef.current) {
+      autoJoinedRef.current = true;
+      void connectToRoom(initialRoomId, false);
+    }
+  }, [initialRoomId, connectToRoom]);
+
+  // Cleanup socket on unmount
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      const client = clientRef.current;
+      clientRef.current = null;
+      if (client) void client.leave();
+    };
+  }, []);
+
+  const handleAction = useCallback((action: UnoAction) => {
+    clientRef.current?.sendAction(action);
+  }, []);
+
+  const handleSendSound = useCallback(
+    (soundId: string) => {
+      soundEngine.playSoundboardClip(soundId);
+      clientRef.current?.broadcastSoundboard(soundId, profile.id, profile.name);
+    },
+    [profile.id, profile.name]
+  );
+
+  const handleToggleMute = useCallback(() => {
+    setMuted((prev) => {
+      const next = !prev;
+      soundEngine.setMuted(next);
+      return next;
+    });
+  }, []);
+
+  const handleExit = useCallback(() => {
+    void leaveRoom().then(() => onExitToVibePoly());
+  }, [leaveRoom, onExitToVibePoly]);
+
+  if (!roomState || roomState.phase === 'lobby') {
+    return (
+      <UnoLobbyModal
+        profile={profile}
+        roomState={roomState}
+        connectionStatus={connectionStatus}
+        joinError={joinError}
+        onCreateRoom={() => {
+          const slug = generateRoomSlug();
+          void connectToRoom(slug, true);
+        }}
+        onJoinRoom={(id) => void connectToRoom(id, false)}
+        onLeaveRoom={() => void leaveRoom()}
+        onAction={handleAction}
+        onSwitchToVibePoly={handleExit}
+      />
+    );
+  }
+
+  return (
+    <UnoTable
+      state={roomState}
+      viewerId={profile.id}
+      onAction={handleAction}
+      onLeave={handleExit}
+      onSendSound={handleSendSound}
+      muted={muted}
+      onToggleMute={handleToggleMute}
+      connectionStatus={connectionStatus}
+      latestToast={latestToast}
+    />
+  );
+};

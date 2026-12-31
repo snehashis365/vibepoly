@@ -207,6 +207,48 @@ class SoundEngine {
     const notes = [523, 659, 784, 1046];
     notes.forEach((n, idx) => this.tone(n, 0.28, 'triangle', 0.075, undefined, idx * 0.12));
   }
+
+  playCardSnap() {
+    this.tone(360, 0.055, 'triangle', 0.06, 620);
+    this.tone(680, 0.04, 'sine', 0.03, 540, 0.025);
+  }
+
+  playCardDraw() {
+    this.tone(290, 0.065, 'sine', 0.04, 410);
+  }
+
+  playCardSkip() {
+    this.tone(520, 0.08, 'triangle', 0.06, 260);
+    this.tone(260, 0.1, 'sawtooth', 0.035, 190, 0.07);
+  }
+
+  playCardReverse() {
+    this.tone(340, 0.08, 'triangle', 0.055, 680);
+    this.tone(680, 0.09, 'triangle', 0.055, 340, 0.075);
+  }
+
+  playWildChime() {
+    this.tone(440, 0.1, 'sine', 0.055);
+    this.tone(554, 0.1, 'sine', 0.055, undefined, 0.055);
+    this.tone(659, 0.12, 'sine', 0.06, undefined, 0.11);
+    this.tone(880, 0.2, 'triangle', 0.06, undefined, 0.17);
+  }
+
+  playCardPenalty() {
+    this.tone(260, 0.1, 'sawtooth', 0.05, 180);
+    this.tone(190, 0.14, 'sawtooth', 0.055, 120, 0.09);
+  }
+
+  playUnoShout() {
+    this.tone(659, 0.08, 'triangle', 0.075);
+    this.tone(880, 0.14, 'triangle', 0.08, undefined, 0.07);
+    this.tone(1174, 0.22, 'triangle', 0.07, undefined, 0.14);
+  }
+
+  playUnoCatch() {
+    this.tone(740, 0.07, 'square', 0.045, 980);
+    this.tone(520, 0.12, 'sawtooth', 0.05, 320, 0.08);
+  }
 }
 
 export const soundEngine = new SoundEngine();
