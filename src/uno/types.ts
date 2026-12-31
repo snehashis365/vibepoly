@@ -221,7 +221,7 @@ export const DEFAULT_UNO_RULES: UnoRules = {
   scoreTarget: 0,
   allowStacking: true,
   drawUntilPlayable: false,
-  allowWild4Challenge: true,
+  allowWild4Challenge: false,
   unoCallEnabled: true,
   disallowPowerCardFinish: false,
   turnTimerSec: 30,

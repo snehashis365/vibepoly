@@ -388,7 +388,12 @@ export const UnoLobbyModal: React.FC<UnoLobbyModalProps> = ({
                     />
                   </label>
                   <label className="flex items-center justify-between gap-2 cursor-pointer">
-                    <span className="text-slate-200">Wild +4 Challenge rule</span>
+                    <span className="text-slate-200">
+                      Wild +4 Challenge rule
+                      <span className="block text-[10px] text-slate-400">
+                        Off by default (house rule: auto-deals +4 if no counter)
+                      </span>
+                    </span>
                     <input
                       type="checkbox"
                       disabled={!isHost}
