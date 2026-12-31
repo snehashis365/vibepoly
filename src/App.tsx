@@ -1724,6 +1724,36 @@ export default function App() {
     setGameState(fresh);
   }, [gameState.houseRules]);
 
+  const handleKeepLobby = useCallback(() => {
+    const actorId =
+      gameState.mode === 'local'
+        ? (gameState.players[0]?.id ?? actingPlayerId)
+        : profileRef.current.id;
+    if (!actorId) return;
+    setConfirmReturnOpen(false);
+    setSelectedSpaceIndex(null);
+    setTradeTarget(null);
+    setRentPopup(null);
+    setDiceStatusLabel(null);
+    setDebtModalOpen(false);
+    applyAction({ type: 'RETURN_TO_LOBBY', playerId: actorId, now: Date.now() }, true);
+  }, [gameState.mode, gameState.players, actingPlayerId, applyAction]);
+
+  const handleHostEndGame = useCallback(() => {
+    const actorId =
+      gameState.mode === 'local'
+        ? (gameState.players[0]?.id ?? actingPlayerId)
+        : profileRef.current.id;
+    if (!actorId) return;
+    setConfirmReturnOpen(false);
+    setSelectedSpaceIndex(null);
+    setTradeTarget(null);
+    setRentPopup(null);
+    setDiceStatusLabel(null);
+    setDebtModalOpen(false);
+    applyAction({ type: 'END_GAME', playerId: actorId, now: Date.now() }, true);
+  }, [gameState.mode, gameState.players, actingPlayerId, applyAction]);
+
   const handlePlayAgain = useCallback(() => {
     if (gameState.mode === 'local') {
       const seats: LocalSeatConfig[] = gameState.players.map((p) => ({
@@ -1732,18 +1762,18 @@ export default function App() {
         botDifficulty: p.botDifficulty,
       }));
       handleStartLocal(seats, gameState.houseRules);
-    } else if (actingPlayerId) {
+    } else if (profileRef.current.id) {
       applyAction(
         {
           type: 'START_GAME',
-          playerId: actingPlayerId,
+          playerId: profileRef.current.id,
           seed: Date.now() & 0xfffffff,
           now: Date.now(),
         },
         true
       );
     }
-  }, [gameState, actingPlayerId, handleStartLocal, applyAction]);
+  }, [gameState, handleStartLocal, applyAction]);
 
   const handleAuctionExpire = useCallback(() => {
     const cur = stateRef.current;
@@ -2671,42 +2701,81 @@ export default function App() {
         />
       )}
 
-      {/* Confirm Return to Lobby Dialog */}
+      {/* Host End Game / Return to Lobby Dialog */}
       {confirmReturnOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#0C0F14]/70 backdrop-blur-[2px] p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Confirm return to lobby"
+          aria-label="End game or return to lobby"
         >
-          <div className="vp-modal-in w-full max-w-[360px] rounded-2xl bg-[#151920] border border-[#2D333D] shadow-2xl p-5 space-y-4">
+          <div className="vp-modal-in w-full max-w-[390px] rounded-2xl bg-[#151920] border border-[#2D333D] shadow-2xl p-5 space-y-4">
             <div className="space-y-1">
               <h2 className="font-display font-bold text-lg text-[#F2F4F7]">
-                Leave current match?
+                {isHostClient ? 'End current match?' : 'Leave current match?'}
               </h2>
               <p className="text-xs text-[#9DA5B4] leading-relaxed">
-                Returning to the lobby will exit this active game. You can also export a save JSON from the bottom dock first.
+                {isHostClient
+                  ? 'You can keep everyone in the current lobby, jump straight to final standings, or disband the room completely.'
+                  : 'Leaving will disconnect you from this match and return you to the main menu.'}
               </p>
             </div>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmReturnOpen(false)}
-                className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#262C37] text-[#CBD5E1] hover:text-white cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmReturnOpen(false);
-                  void handleReturnToLobby();
-                }}
-                className="px-3.5 py-2 rounded-lg text-xs font-bold bg-[#DC2626] text-white hover:bg-[#EF4444] cursor-pointer"
-              >
-                Return to Lobby
-              </button>
-            </div>
+
+            {isHostClient ? (
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={handleHostEndGame}
+                  className="w-full px-4 py-2.5 rounded-lg text-xs font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] cursor-pointer"
+                >
+                  End Match &amp; Show Standings
+                </button>
+                <button
+                  type="button"
+                  onClick={handleKeepLobby}
+                  className="w-full px-4 py-2.5 rounded-lg text-xs font-semibold bg-[#212630] border border-[#2D333D] text-[#F2F4F7] hover:border-[#D4A14A]/60 cursor-pointer"
+                >
+                  Return to Lobby (Keep Players)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmReturnOpen(false);
+                    void handleReturnToLobby();
+                  }}
+                  className="w-full px-4 py-2.5 rounded-lg text-xs font-bold bg-[#7F1D1D] text-[#FEE2E2] hover:bg-[#991B1B] cursor-pointer"
+                >
+                  Disband &amp; Main Menu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReturnOpen(false)}
+                  className="w-full px-4 py-2 rounded-lg text-xs font-semibold text-[#9DA5B4] hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmReturnOpen(false)}
+                  className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#262C37] text-[#CBD5E1] hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmReturnOpen(false);
+                    void handleReturnToLobby();
+                  }}
+                  className="px-3.5 py-2 rounded-lg text-xs font-bold bg-[#DC2626] text-white hover:bg-[#EF4444] cursor-pointer"
+                >
+                  Leave Match
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -2881,24 +2950,51 @@ export default function App() {
                 </div>
               ))}
             </div>
-            <div className="px-5 py-4 border-t border-[#2D333D] flex items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => void handleReturnToLobby()}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[#212630] text-[#CBD5E1] hover:text-[#F2F4F7] cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Lobby</span>
-              </button>
-              <button
-                type="button"
-                data-start="true"
-                onClick={handlePlayAgain}
-                className="flex items-center gap-1.5 px-5 py-2 rounded-lg text-xs font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Play Again</span>
-              </button>
+            <div className="px-5 py-4 border-t border-[#2D333D] space-y-2.5">
+              {isHostClient ? (
+                <>
+                  <button
+                    type="button"
+                    data-start="true"
+                    onClick={handlePlayAgain}
+                    className="w-full flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-lg text-xs font-bold bg-[#D4A14A] text-[#16191F] hover:bg-[#E0B15E] cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Rematch (Current Lobby)</span>
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handleKeepLobby}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#212630] border border-[#2D333D] text-[#F2F4F7] hover:border-[#D4A14A]/60 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Keep Lobby</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleReturnToLobby()}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#7F1D1D]/85 text-[#FEE2E2] hover:bg-[#991B1B] cursor-pointer"
+                    >
+                      <span>Disband &amp; Menu</span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-[11px] text-[#9DA5B4]">
+                    Waiting for host to start a rematch or return the room to the lobby.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleReturnToLobby()}
+                    className="w-full flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-[#212630] border border-[#2D333D] text-[#CBD5E1] hover:text-[#F2F4F7] cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Main Menu</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

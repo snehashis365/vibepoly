@@ -398,7 +398,9 @@ export type GameAction =
       proof?: RollProof;
     }
   | { type: 'SKIP_CASINO'; playerId: string }
-  | { type: 'SET_EVENT_SOUND'; playerId: string; slot: EventSoundSlot; soundId: string };
+  | { type: 'SET_EVENT_SOUND'; playerId: string; slot: EventSoundSlot; soundId: string }
+  | { type: 'END_GAME'; playerId: string; now?: number }
+  | { type: 'RETURN_TO_LOBBY'; playerId: string; now?: number };
 
 export interface ReduceResult {
   state: GameState;

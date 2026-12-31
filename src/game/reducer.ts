@@ -7,6 +7,7 @@ import {
 import { deriveSyncHashSeed, shuffleDeterministic } from './rng';
 import {
   calculateCasinoPayout,
+  calculateNetWorth,
   calculateRent,
   canBuildOnSpace,
   canMortgageSpace,
@@ -855,20 +856,50 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
     }
 
     case 'START_GAME': {
-      if (state.phase !== 'lobby') return fail(inputState, 'Game already started.');
+      if (state.phase !== 'lobby' && state.phase !== 'game_over') {
+        return fail(inputState, 'Game already started.');
+      }
       if (state.players.length < 2) return fail(inputState, 'Need at least 2 players to start.');
       const actor = getPlayerById(state, action.playerId);
       if (actor && !actor.isHost && isNetworkMode(state.mode)) {
         return fail(inputState, 'Only the host can start the game.');
       }
+      const isRematch = state.phase === 'game_over';
       const seed = action.seed ?? deriveSyncHashSeed(`${state.roomId}-${action.now ?? 1}`);
       state.rngSeed = seed;
+      // Full clean board/match reset so rematches start fresh from game_over
+      for (const s of state.spaces) {
+        s.ownerId = null;
+        s.level = 0;
+        s.mortgaged = false;
+        s.mortgageTurnsLeft = null;
+      }
+      state.cashbackPot = 0;
+      state.activeCard = null;
+      state.activeAuction = null;
+      state.debt = null;
+      state.pendingTrades = [];
+      state.pendingRoll = null;
+      state.winnerId = null;
+      state.pendingBuySpaceIndex = null;
+      state.pendingCasinoPlayerId = null;
+      state.lastCasinoResult = null;
+      state.buildsThisTurn = 0;
+      state.lastDice = null;
+      state.activeDisconnectVote = null;
+      const allCards = Object.values(ALL_CARDS_BY_ID);
+      state.marketNewsDeck = shuffleDeterministic(
+        allCards.filter((c) => c.deck === 'market_news').map((c) => c.id),
+        seed ^ 0x85ebca6b
+      );
+      state.bankStatementDeck = shuffleDeterministic(
+        allCards.filter((c) => c.deck === 'bank_statement').map((c) => c.id),
+        seed ^ 0xc2b2ae35
+      );
       state.turnOrder = shuffleDeterministic(
         state.players.map((p) => p.id).sort(),
         seed ^ 0x9e3779b9
       );
-      state.marketNewsDeck = shuffleDeterministic(state.marketNewsDeck, seed ^ 0x85ebca6b);
-      state.bankStatementDeck = shuffleDeterministic(state.bankStatementDeck, seed ^ 0xc2b2ae35);
       for (const p of state.players) {
         p.cash = state.houseRules.startingCash;
         p.position = 0;
@@ -886,8 +917,110 @@ export function gameReducer(inputState: GameState, action: GameAction): ReduceRe
       state.phase = 'rolling';
       setTurnTimer(state, action.now);
       const first = getActivePlayer(state)!;
-      pushLog(state, `Match started! ${first.name} rolls first.`, 'buy', first.accentColor);
+      pushLog(
+        state,
+        isRematch
+          ? `Rematch started! ${first.name} rolls first.`
+          : `Match started! ${first.name} rolls first.`,
+        'buy',
+        first.accentColor
+      );
       events.push({ type: 'TURN_CHANGED', playerId: first.id });
+      bumpVersion(state);
+      return { state, events };
+    }
+
+    case 'END_GAME': {
+      if (state.phase === 'lobby' || state.phase === 'game_over') {
+        return fail(inputState, 'No active match to end.');
+      }
+      const actor = getPlayerById(state, action.playerId);
+      if (isNetworkMode(state.mode) && (!actor || !actor.isHost)) {
+        return fail(inputState, 'Only the host can end the game.');
+      }
+      state.activeCard = null;
+      state.activeAuction = null;
+      state.debt = null;
+      state.pendingRoll = null;
+      state.pendingBuySpaceIndex = null;
+      state.pendingCasinoPlayerId = null;
+      state.turnDeadline = null;
+      state.activeDisconnectVote = null;
+      const alive = state.players.filter((p) => !p.bankrupt);
+      const ranked = (alive.length > 0 ? alive : state.players)
+        .map((p) => ({ id: p.id, nw: calculateNetWorth(state, p.id) }))
+        .sort((a, b) => b.nw - a.nw);
+      state.winnerId = ranked[0]?.id ?? null;
+      state.phase = 'game_over';
+      const winner = state.winnerId ? getPlayerById(state, state.winnerId) : null;
+      pushLog(
+        state,
+        `${actor?.name ?? 'Host'} ended the match.${winner ? ` ${winner.name} leads with highest net worth!` : ''}`,
+        'warn',
+        winner?.accentColor
+      );
+      if (state.winnerId) {
+        events.push({ type: 'VICTORY', winnerId: state.winnerId });
+      }
+      bumpVersion(state);
+      return { state, events };
+    }
+
+    case 'RETURN_TO_LOBBY': {
+      if (state.phase === 'lobby') {
+        return fail(inputState, 'Already in lobby.');
+      }
+      const actor = getPlayerById(state, action.playerId);
+      if (isNetworkMode(state.mode) && (!actor || !actor.isHost)) {
+        return fail(inputState, 'Only the host can return the room to the lobby.');
+      }
+      for (const s of state.spaces) {
+        s.ownerId = null;
+        s.level = 0;
+        s.mortgaged = false;
+        s.mortgageTurnsLeft = null;
+      }
+      for (const p of state.players) {
+        p.cash = state.houseRules.startingCash;
+        p.position = 0;
+        p.inTaxAudit = false;
+        p.auditTurns = 0;
+        p.waiverCards = 0;
+        p.bankrupt = false;
+        p.lastRoll = null;
+      }
+      state.phase = 'lobby';
+      state.turnOrder = [];
+      state.activePlayerIndex = 0;
+      state.turnNumber = 0;
+      state.doublesStreak = 0;
+      state.hasRolledThisTurn = false;
+      state.canRollAgain = false;
+      state.lastDice = null;
+      state.cashbackPot = 0;
+      state.activeCard = null;
+      state.activeAuction = null;
+      state.debt = null;
+      state.pendingTrades = [];
+      state.pendingRoll = null;
+      state.winnerId = null;
+      state.turnDeadline = null;
+      state.pendingBuySpaceIndex = null;
+      state.pendingCasinoPlayerId = null;
+      state.lastCasinoResult = null;
+      state.buildsThisTurn = 0;
+      state.activeDisconnectVote = null;
+      const seed = deriveSyncHashSeed(`${state.roomId}-lobby-${action.now ?? 1}`);
+      const allCards = Object.values(ALL_CARDS_BY_ID);
+      state.marketNewsDeck = shuffleDeterministic(
+        allCards.filter((c) => c.deck === 'market_news').map((c) => c.id),
+        seed ^ 0x85ebca6b
+      );
+      state.bankStatementDeck = shuffleDeterministic(
+        allCards.filter((c) => c.deck === 'bank_statement').map((c) => c.id),
+        seed ^ 0xc2b2ae35
+      );
+      pushLog(state, `${actor?.name ?? 'Host'} returned the room to the lobby.`, 'neutral');
       bumpVersion(state);
       return { state, events };
     }
