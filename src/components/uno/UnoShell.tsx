@@ -7,6 +7,7 @@ import { UnoCloudClient } from '../../services/unoCloud';
 import type { UnoAction, UnoClientView, UnoLogEvent } from '../../uno/types';
 import { UnoLobbyModal } from './UnoLobbyModal';
 import { UnoTable } from './UnoTable';
+import { UnoTable3D } from './UnoTable3D';
 
 interface UnoShellProps {
   profile: LocalProfile;
@@ -76,6 +77,7 @@ export const UnoShell: React.FC<UnoShellProps> = ({
   const [joinError, setJoinError] = useState<string | null>(null);
   const [latestToast, setLatestToast] = useState<string | null>(null);
   const [muted, setMuted] = useState(() => soundEngine.isMuted());
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
   const clientRef = useRef<UnoCloudClient | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const autoJoinedRef = useRef(false);
@@ -205,6 +207,27 @@ export const UnoShell: React.FC<UnoShellProps> = ({
     );
   }
 
+  if (viewMode === '3d') {
+    return (
+      <UnoTable3D
+        state={roomState}
+        viewerId={profile.id}
+        onAction={handleAction}
+        onLeave={handleExit}
+        onSendSound={handleSendSound}
+        muted={muted}
+        onToggleMute={handleToggleMute}
+        onSwitchTo2D={() => setViewMode('2d')}
+        onWebGLFallback={() => {
+          setViewMode('2d');
+          showToast('Switched to 2D view (WebGL unavailable).');
+        }}
+        connectionStatus={connectionStatus}
+        latestToast={latestToast}
+      />
+    );
+  }
+
   return (
     <UnoTable
       state={roomState}
@@ -214,6 +237,7 @@ export const UnoShell: React.FC<UnoShellProps> = ({
       onSendSound={handleSendSound}
       muted={muted}
       onToggleMute={handleToggleMute}
+      onSwitchTo3D={() => setViewMode('3d')}
       connectionStatus={connectionStatus}
       latestToast={latestToast}
     />

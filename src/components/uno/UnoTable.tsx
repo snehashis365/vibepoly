@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Box,
   Check,
   Copy,
   Home,
   Layers,
+  LayoutGrid,
   RotateCcw,
   RotateCw,
   ShieldAlert,
@@ -33,6 +35,7 @@ interface UnoTableProps {
   onSendSound: (soundId: string) => void;
   muted: boolean;
   onToggleMute: () => void;
+  onSwitchTo3D?: () => void;
   connectionStatus: string;
   latestToast: string | null;
 }
@@ -52,6 +55,7 @@ export const UnoTable: React.FC<UnoTableProps> = ({
   onSendSound,
   muted,
   onToggleMute,
+  onSwitchTo3D,
   connectionStatus,
   latestToast,
 }) => {
@@ -200,6 +204,23 @@ export const UnoTable: React.FC<UnoTableProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {onSwitchTo3D && (
+            <div className="flex items-center p-0.5 rounded-lg bg-white/5 border border-white/10">
+              <button
+                type="button"
+                onClick={onSwitchTo3D}
+                className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold text-slate-300 hover:text-white transition"
+              >
+                <Box size={12} /> 3D
+              </button>
+              <button
+                type="button"
+                className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold bg-amber-400 text-slate-950"
+              >
+                <LayoutGrid size={12} /> 2D
+              </button>
+            </div>
+          )}
           {state.rules.scoreTarget > 0 && (
             <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500/15 border border-amber-400/30 text-[11px] font-semibold text-amber-200 tabular-nums">
               <Trophy size={12} /> Round {state.roundNumber} · First to {state.rules.scoreTarget}
