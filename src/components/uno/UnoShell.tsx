@@ -110,7 +110,7 @@ export const UnoShell: React.FC<UnoShellProps> = ({
     setConnectionStatus('idle');
     setJoinError(null);
     if (typeof window !== 'undefined' && window.location.hash.includes('uno=')) {
-      window.history.replaceState(null, '', window.location.pathname);
+      window.history.replaceState(null, '', `${window.location.pathname}#uno`);
     }
   }, []);
 

@@ -105,6 +105,7 @@ import {
   getCloudRoomIdFromHash,
   getRoomIdFromHash,
   getUnoRoomIdFromHash,
+  shouldOpenUnoFromUrl,
   loadActiveP2PSession,
   loadAutoFollowPref,
   loadFastModePref,
@@ -222,8 +223,17 @@ export default function App() {
   const initialHashRoom = useMemo(() => getRoomIdFromHash(), []);
   const initialHashUno = useMemo(() => getUnoRoomIdFromHash(), []);
   const [activeGame, setActiveGame] = useState<'vibepoly' | 'uno'>(() =>
-    initialHashUno ? 'uno' : 'vibepoly'
+    shouldOpenUnoFromUrl() ? 'uno' : 'vibepoly'
   );
+
+  useEffect(() => {
+    const onHashChange = () => {
+      if (shouldOpenUnoFromUrl()) setActiveGame('uno');
+      else setActiveGame('vibepoly');
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
   const initialHashCloud = useMemo(() => getCloudRoomIdFromHash(), []);
   const initialRoomSlug = useMemo(
     () => initialHashRoom ?? initialHashCloud ?? generateRoomSlug(),
@@ -1880,7 +1890,12 @@ export default function App() {
             cloudServerUrl={cloudServerUrl}
             initialRoomId={initialHashUno}
             onUpdateProfile={(patch) => handleUpdateProfile({ ...profile, ...patch })}
-            onExitToVibePoly={() => setActiveGame('vibepoly')}
+            onExitToVibePoly={() => {
+              setActiveGame('vibepoly');
+              if (typeof window !== 'undefined') {
+                window.history.replaceState(null, '', window.location.pathname);
+              }
+            }}
           />
         </div>
       )}
@@ -1895,7 +1910,12 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveGame('uno')}
+              onClick={() => {
+                setActiveGame('uno');
+                if (typeof window !== 'undefined' && !window.location.hash.startsWith('#uno')) {
+                  window.history.replaceState(null, '', `${window.location.pathname}#uno`);
+                }
+              }}
               className="px-3 py-1 rounded-full text-xs font-black italic text-[#f6c416] hover:bg-white/10 transition cursor-pointer"
             >
               UNO
