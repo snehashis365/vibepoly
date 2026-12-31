@@ -24,15 +24,24 @@ import {
   type UnoCard as UnoCardType,
   type UnoClientView,
   type UnoColor,
+  type UnoLogEvent,
 } from '../../uno/types';
 import { UNO_COLOR_HEX } from './UnoCard';
 
+export interface UnoAnimPacket {
+  seq: number;
+  view: UnoClientView;
+  events: UnoLogEvent[];
+}
+
 interface UnoTable3DProps {
   state: UnoClientView;
+  packet: UnoAnimPacket | null;
   viewerId: string;
   onAction: (action: UnoAction) => void;
   onLeave: () => void;
   onSendSound: (soundId: string) => void;
+  onStepStart: (events: UnoLogEvent[]) => void;
   muted: boolean;
   onToggleMute: () => void;
   onSwitchTo2D: () => void;
@@ -50,10 +59,12 @@ const COLOR_LABELS: Record<UnoColor, string> = {
 
 export const UnoTable3D: React.FC<UnoTable3DProps> = ({
   state,
+  packet,
   viewerId,
   onAction,
   onLeave,
   onSendSound,
+  onStepStart,
   muted,
   onToggleMute,
   onSwitchTo2D,
@@ -63,14 +74,17 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<Uno3DStage | null>(null);
+  const [displayState, setDisplayState] = useState<UnoClientView>(state);
+  const [isAnimating, setIsAnimating] = useState(false);
   const [pickingWildCardId, setPickingWildCardId] = useState<string | null>(null);
   const [showSoundboard, setShowSoundboard] = useState(false);
   const [soundCooldownUntil, setSoundCooldownUntil] = useState(0);
   const [copiedCode, setCopiedCode] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const lastPacketSeqRef = useRef(-1);
 
-  const callbacksRef = useRef({ onAction, viewerId, onWebGLFallback });
-  callbacksRef.current = { onAction, viewerId, onWebGLFallback };
+  const callbacksRef = useRef({ onAction, viewerId, onWebGLFallback, onStepStart });
+  callbacksRef.current = { onAction, viewerId, onWebGLFallback, onStepStart };
 
   useEffect(() => {
     const el = mountRef.current;
@@ -100,7 +114,23 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
         },
       });
       stageRef.current = stage;
-      stage.syncState(state, viewerId, pickingWildCardId);
+      const initialView = packet?.view ?? state;
+      const initialEvents = packet?.events ?? [];
+      lastPacketSeqRef.current = packet?.seq ?? -1;
+      stage.enqueueStep(
+        {
+          view: initialView,
+          events: initialEvents,
+          onStart: () => {
+            if (initialEvents.length > 0) callbacksRef.current.onStepStart(initialEvents);
+          },
+          onComplete: () => {
+            setDisplayState(initialView);
+            setIsAnimating(false);
+          },
+        },
+        viewerId
+      );
     } catch {
       onWebGLFallback();
     }
@@ -113,8 +143,45 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
   }, []);
 
   useEffect(() => {
-    stageRef.current?.syncState(state, viewerId, pickingWildCardId);
-  }, [state, viewerId, pickingWildCardId]);
+    const stage = stageRef.current;
+    if (!stage) return;
+    if (packet && packet.seq !== lastPacketSeqRef.current) {
+      lastPacketSeqRef.current = packet.seq;
+      const stepView = packet.view;
+      const stepEvents = packet.events;
+      stage.enqueueStep(
+        {
+          view: stepView,
+          events: stepEvents,
+          onStart: () => {
+            setIsAnimating(true);
+            if (stepEvents.length > 0) callbacksRef.current.onStepStart(stepEvents);
+          },
+          onComplete: () => {
+            setDisplayState(stepView);
+            setIsAnimating(false);
+          },
+        },
+        viewerId
+      );
+    } else if (!packet) {
+      stage.enqueueStep(
+        {
+          view: state,
+          events: [],
+          onComplete: () => {
+            setDisplayState(state);
+            setIsAnimating(false);
+          },
+        },
+        viewerId
+      );
+    }
+  }, [packet, state, viewerId]);
+
+  useEffect(() => {
+    stageRef.current?.setSelectedWildCard(pickingWildCardId);
+  }, [pickingWildCardId]);
 
   useEffect(() => {
     if (!state.turnDeadline) return;
@@ -122,35 +189,39 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
     return () => window.clearInterval(t);
   }, [state.turnDeadline]);
 
-  const activePlayerId = state.turnOrder[state.activePlayerIndex] ?? null;
+  const view = displayState;
+  const activePlayerId = view.turnOrder[view.activePlayerIndex] ?? null;
   const isMyTurn =
-    (state.phase === 'playing' || state.phase === 'choosing_initial_color') &&
+    !isAnimating &&
+    (view.phase === 'playing' || view.phase === 'choosing_initial_color') &&
     activePlayerId === viewerId;
-  const me = state.players.find((p) => p.id === viewerId) ?? null;
+  const me = view.players.find((p) => p.id === viewerId) ?? null;
   const isHost = Boolean(me?.isHost);
-  const remainingSec = state.turnDeadline
-    ? Math.max(0, Math.ceil((state.turnDeadline - nowMs) / 1000))
+  const remainingSec = view.turnDeadline
+    ? Math.max(0, Math.ceil((view.turnDeadline - nowMs) / 1000))
     : null;
 
   const canChallenge = Boolean(
-    isMyTurn && state.pendingChallenge && state.pendingChallenge.victimId === viewerId
+    isMyTurn && view.pendingChallenge && view.pendingChallenge.victimId === viewerId
   );
   const canSayUno = Boolean(
-    state.phase === 'playing' &&
-      state.rules.unoCallEnabled &&
+    !isAnimating &&
+      view.phase === 'playing' &&
+      view.rules.unoCallEnabled &&
       me &&
       !me.saidUno &&
       (me.handCount === 1 || (isMyTurn && me.handCount === 2))
   );
-  const catchTarget = state.unoCatchTargetId
-    ? state.players.find((p) => p.id === state.unoCatchTargetId && p.id !== viewerId) ?? null
-    : null;
+  const catchTarget =
+    !isAnimating && view.unoCatchTargetId
+      ? view.players.find((p) => p.id === view.unoCatchTargetId && p.id !== viewerId) ?? null
+      : null;
 
   const needsColorPicker =
-    pickingWildCardId !== null || (state.phase === 'choosing_initial_color' && isMyTurn);
+    pickingWildCardId !== null || (view.phase === 'choosing_initial_color' && isMyTurn);
 
   const handlePickColor = (color: UnoColor) => {
-    if (state.phase === 'choosing_initial_color' && isMyTurn) {
+    if (view.phase === 'choosing_initial_color' && isMyTurn) {
       onAction({ type: 'CHOOSE_INITIAL_COLOR', playerId: viewerId, color });
       return;
     }
@@ -166,13 +237,13 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
   };
 
   const copyRoomLink = () => {
-    const url = `${window.location.origin}${window.location.pathname}#uno=${encodeURIComponent(state.roomId)}`;
+    const url = `${window.location.origin}${window.location.pathname}#uno=${encodeURIComponent(view.roomId)}`;
     void navigator.clipboard?.writeText(url);
     setCopiedCode(true);
     window.setTimeout(() => setCopiedCode(false), 1800);
   };
 
-  const activeHex = UNO_COLOR_HEX[state.activeColor];
+  const activeHex = UNO_COLOR_HEX[view.activeColor];
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#11151d] select-none">
@@ -200,7 +271,7 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
               className="flex items-center gap-1 text-[11px] font-mono text-slate-300 hover:text-white"
               title="Copy invite link"
             >
-              <span>{state.roomId}</span>
+              <span>{view.roomId}</span>
               {copiedCode ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
             </button>
           </div>
@@ -209,7 +280,7 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
             style={{ borderColor: `${activeHex}aa`, color: activeHex }}
           >
             <span className="w-2 h-2 rounded-full" style={{ background: activeHex }} />
-            {COLOR_LABELS[state.activeColor]}
+            {COLOR_LABELS[view.activeColor]}
           </span>
         </div>
 
@@ -313,10 +384,10 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
 
       {/* Pending draw stack + Toast floating just below top bar */}
       <div className="relative z-20 flex flex-col items-center gap-1.5 pointer-events-none mt-1">
-        {state.pendingDraw > 0 && (
+        {view.pendingDraw > 0 && (
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-600/95 text-white text-xs font-black shadow-lg animate-bounce">
             <Layers size={13} />
-            <span>+{state.pendingDraw} PENALTY STACK</span>
+            <span>+{view.pendingDraw} PENALTY STACK</span>
           </div>
         )}
         {latestToast && (
@@ -329,25 +400,25 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
       {/* Bottom Floating Controls (does not block 3D held hand) */}
       <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center justify-center flex-wrap gap-2 px-3 pointer-events-none">
         <div className="flex items-center gap-2 pointer-events-auto">
-          {isMyTurn && !state.drawnCardId && state.phase === 'playing' && !canChallenge && (
+          {isMyTurn && !view.drawnCardId && view.phase === 'playing' && !canChallenge && (
             <button
               type="button"
               onClick={() => onAction({ type: 'DRAW_CARD', playerId: viewerId })}
               className="px-4 py-1.5 rounded-full bg-[#181c24]/90 hover:bg-[#242b38] border border-amber-300/50 text-amber-200 text-xs font-bold backdrop-blur-md shadow-lg transition active:scale-95"
             >
-              {state.pendingDraw > 0 ? `Take +${state.pendingDraw}` : 'Draw Card'}
+              {view.pendingDraw > 0 ? `Take +${view.pendingDraw}` : 'Draw Card'}
               {remainingSec !== null && <span className="ml-1.5 tabular-nums opacity-80">{remainingSec}s</span>}
             </button>
           )}
 
-          {canChallenge && state.pendingChallenge && (
+          {canChallenge && view.pendingChallenge && (
             <>
               <button
                 type="button"
                 onClick={() => onAction({ type: 'CHALLENGE_WILD4', playerId: viewerId })}
                 className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase tracking-wide shadow-lg transition active:scale-95"
               >
-                <ShieldAlert size={14} /> Challenge {state.pendingChallenge.offenderName}!
+                <ShieldAlert size={14} /> Challenge {view.pendingChallenge.offenderName}!
               </button>
               <button
                 type="button"
@@ -359,7 +430,7 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
             </>
           )}
 
-          {isMyTurn && state.drawnCardId && (
+          {isMyTurn && view.drawnCardId && (
             <button
               type="button"
               onClick={() => onAction({ type: 'PASS_TURN', playerId: viewerId })}
@@ -391,10 +462,10 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
             </button>
           )}
 
-          {!isMyTurn && activePlayerId && state.phase === 'playing' && (
+          {!isMyTurn && !isAnimating && activePlayerId && view.phase === 'playing' && (
             <div className="px-3.5 py-1.5 rounded-full bg-[#141820]/85 border border-white/12 text-xs text-slate-300 backdrop-blur-md">
               <span className="font-semibold text-white">
-                {state.players.find((p) => p.id === activePlayerId)?.name ?? 'Player'}
+                {view.players.find((p) => p.id === activePlayerId)?.name ?? 'Player'}
               </span>
               &apos;s turn
             </div>
@@ -436,7 +507,9 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
       )}
 
       {/* Round Over / Game Over Overlay */}
-      {(state.phase === 'round_over' || state.phase === 'game_over') && state.lastRoundSummary && (
+      {!isAnimating &&
+        (view.phase === 'round_over' || view.phase === 'game_over') &&
+        view.lastRoundSummary && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-3xl bg-[#181c24] border border-amber-300/30 p-6 shadow-2xl vp-modal-in">
             <div className="flex flex-col items-center text-center mb-5">
@@ -444,27 +517,27 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
                 <Trophy size={28} className="text-amber-300" />
               </div>
               <h2 className="font-display font-black text-2xl text-white">
-                {state.phase === 'game_over'
-                  ? `${state.lastRoundSummary.winnerName} Wins!`
-                  : `Round ${state.roundNumber} Complete`}
+                {view.phase === 'game_over'
+                  ? `${view.lastRoundSummary.winnerName} Wins!`
+                  : `Round ${view.roundNumber} Complete`}
               </h2>
-              {state.rules.scoreTarget > 0 && (
+              {view.rules.scoreTarget > 0 && (
                 <p className="text-xs text-amber-200 mt-1">
-                  +{state.lastRoundSummary.pointsAwarded} points awarded to{' '}
-                  {state.lastRoundSummary.winnerName}
+                  +{view.lastRoundSummary.pointsAwarded} points awarded to{' '}
+                  {view.lastRoundSummary.winnerName}
                 </p>
               )}
             </div>
 
             <div className="space-y-1.5 mb-6 max-h-56 overflow-y-auto vp-scroll">
-              {[...state.players]
+              {[...view.players]
                 .sort((a, b) => b.score - a.score)
                 .map((p) => (
                   <div
                     key={p.id}
                     className={[
                       'flex items-center justify-between px-3 py-2 rounded-xl border text-xs',
-                      p.id === state.lastRoundSummary?.winnerId
+                      p.id === view.lastRoundSummary?.winnerId
                         ? 'bg-amber-400/15 border-amber-300/40 text-amber-100'
                         : 'bg-white/5 border-white/10 text-slate-200',
                     ].join(' ')}
@@ -478,9 +551,9 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
                     </span>
                     <div className="flex items-center gap-3 tabular-nums">
                       <span className="text-slate-400">
-                        {state.lastRoundSummary?.remainingCounts[p.id] ?? 0} cards left
+                        {view.lastRoundSummary?.remainingCounts[p.id] ?? 0} cards left
                       </span>
-                      {state.rules.scoreTarget > 0 && (
+                      {view.rules.scoreTarget > 0 && (
                         <span className="font-bold text-amber-300">{p.score} pts</span>
                       )}
                     </div>
@@ -490,7 +563,7 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
 
             <div className="flex items-center gap-2.5">
               {isHost ? (
-                state.phase === 'round_over' ? (
+                view.phase === 'round_over' ? (
                   <button
                     type="button"
                     onClick={() => onAction({ type: 'START_NEXT_ROUND', playerId: viewerId })}

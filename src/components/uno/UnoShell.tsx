@@ -7,7 +7,7 @@ import { UnoCloudClient } from '../../services/unoCloud';
 import type { UnoAction, UnoClientView, UnoLogEvent } from '../../uno/types';
 import { UnoLobbyModal } from './UnoLobbyModal';
 import { UnoTable } from './UnoTable';
-import { UnoTable3D } from './UnoTable3D';
+import { UnoTable3D, type UnoAnimPacket } from './UnoTable3D';
 
 interface UnoShellProps {
   profile: LocalProfile;
@@ -73,6 +73,7 @@ export const UnoShell: React.FC<UnoShellProps> = ({
   onExitToVibePoly,
 }) => {
   const [roomState, setRoomState] = useState<UnoClientView | null>(null);
+  const [latestPacket, setLatestPacket] = useState<UnoAnimPacket | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<string>('idle');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [latestToast, setLatestToast] = useState<string | null>(null);
@@ -81,6 +82,9 @@ export const UnoShell: React.FC<UnoShellProps> = ({
   const clientRef = useRef<UnoCloudClient | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const autoJoinedRef = useRef(false);
+  const packetSeqRef = useRef(0);
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
 
   const showToast = useCallback((text: string) => {
     setLatestToast(text);
@@ -93,6 +97,7 @@ export const UnoShell: React.FC<UnoShellProps> = ({
     clientRef.current = null;
     if (client) await client.leave();
     setRoomState(null);
+    setLatestPacket(null);
     setConnectionStatus('idle');
     setJoinError(null);
     if (typeof window !== 'undefined' && window.location.hash.includes('uno=')) {
@@ -109,7 +114,10 @@ export const UnoShell: React.FC<UnoShellProps> = ({
       const client = new UnoCloudClient(roomId, cloudServerUrl, profile, {
         onState: (nextState, events) => {
           setRoomState(nextState);
-          if (events.length > 0) {
+          packetSeqRef.current += 1;
+          setLatestPacket({ seq: packetSeqRef.current, view: nextState, events });
+          // In 3D mode, UnoTable3D triggers toast + audio in lockstep with each queued animation
+          if (viewModeRef.current !== '3d' && events.length > 0) {
             const last = events[events.length - 1];
             showToast(last.message);
             for (const ev of events) {
@@ -207,14 +215,28 @@ export const UnoShell: React.FC<UnoShellProps> = ({
     );
   }
 
+  const handleStepStart = useCallback(
+    (events: UnoLogEvent[]) => {
+      if (events.length === 0) return;
+      const last = events[events.length - 1];
+      showToast(last.message);
+      for (const ev of events) {
+        playUnoEventAudio(ev);
+      }
+    },
+    [showToast]
+  );
+
   if (viewMode === '3d') {
     return (
       <UnoTable3D
         state={roomState}
+        packet={latestPacket}
         viewerId={profile.id}
         onAction={handleAction}
         onLeave={handleExit}
         onSendSound={handleSendSound}
+        onStepStart={handleStepStart}
         muted={muted}
         onToggleMute={handleToggleMute}
         onSwitchTo2D={() => setViewMode('2d')}

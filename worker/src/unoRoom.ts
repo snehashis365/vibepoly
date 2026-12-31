@@ -104,7 +104,16 @@ export class UnoRoom extends DurableObject<UnoEnv> {
 
     const ap = getActiveUnoPlayer(state);
     if (ap?.isBot) {
-      const delay = state.drawnCardId ? 800 : 1250;
+      const lastEv = state.events[state.events.length - 1];
+      const heavyLast =
+        lastEv &&
+        (lastEv.kind === 'draw2' ||
+          lastEv.kind === 'wild4' ||
+          lastEv.kind === 'stack' ||
+          lastEv.kind === 'reverse' ||
+          lastEv.kind === 'skip' ||
+          (lastEv.kind === 'draw' && (lastEv.amount ?? 1) >= 2));
+      const delay = state.drawnCardId ? 1250 : heavyLast ? 2400 : 1850;
       nextAt = Math.min(nextAt, now + delay);
     }
 
