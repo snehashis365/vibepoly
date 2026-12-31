@@ -25,6 +25,7 @@ interface BottomDockProps {
   graphicsTier: GraphicsTier;
   cameraPreset: CameraPreset;
   autoFollowMove?: boolean;
+  fastMode?: boolean;
   view2D: boolean;
   muted: boolean;
   hudHidden: boolean;
@@ -43,6 +44,7 @@ interface BottomDockProps {
   onSettleDebt: () => void;
   onToggleBirdEye: () => void;
   onToggleAutoFollow?: () => void;
+  onToggleFastMode?: () => void;
   onCameraPreset: (preset: CameraPreset) => void;
   onGraphicsTier: (tier: GraphicsTier) => void;
   onToggle2D: () => void;
@@ -60,6 +62,7 @@ export function BottomDock({
   graphicsTier,
   cameraPreset,
   autoFollowMove = true,
+  fastMode = false,
   view2D,
   muted,
   hudHidden,
@@ -78,6 +81,7 @@ export function BottomDock({
   onSettleDebt,
   onToggleBirdEye,
   onToggleAutoFollow,
+  onToggleFastMode,
   onCameraPreset,
   onGraphicsTier,
   onToggle2D,
@@ -281,6 +285,21 @@ export function BottomDock({
 
         {/* Performance Tier, 2D Toggle & Utilities */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {onToggleFastMode && (
+            <button
+              type="button"
+              onClick={onToggleFastMode}
+              title="Toggle faster animations & bot pacing (1× / 2×)"
+              aria-pressed={fastMode}
+              className={`px-2 py-1.5 rounded-md text-[11px] font-mono font-bold border cursor-pointer whitespace-nowrap transition-colors ${
+                fastMode
+                  ? 'bg-[#D4A14A]/20 text-[#FDE68A] border-[#D4A14A]/60'
+                  : 'bg-[#212630] text-[#9DA5B4] border-[#2D333D] hover:text-[#F2F4F7]'
+              }`}
+            >
+              {fastMode ? '2×' : '1×'}
+            </button>
+          )}
           {!view2D && (
             <select
               aria-label="Graphics quality tier"
@@ -439,18 +458,34 @@ export function BottomDock({
             )}
 
             {!view2D && onToggleAutoFollow && (
-              <button
-                type="button"
-                onClick={onToggleAutoFollow}
-                aria-pressed={autoFollowMove}
-                className={`w-full min-h-[36px] px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                  autoFollowMove
-                    ? 'bg-[#1D352A] text-[#86EFAC] border-[#22C55E]/45'
-                    : 'bg-[#212630] text-[#9DA5B4] border-[#2D333D]'
-                }`}
-              >
-                Auto-Follow on Move: {autoFollowMove ? 'ON' : 'OFF'}
-              </button>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleAutoFollow}
+                  aria-pressed={autoFollowMove}
+                  className={`flex-1 min-h-[36px] px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                    autoFollowMove
+                      ? 'bg-[#1D352A] text-[#86EFAC] border-[#22C55E]/45'
+                      : 'bg-[#212630] text-[#9DA5B4] border-[#2D333D]'
+                  }`}
+                >
+                  Auto-Follow: {autoFollowMove ? 'ON' : 'OFF'}
+                </button>
+                {onToggleFastMode && (
+                  <button
+                    type="button"
+                    onClick={onToggleFastMode}
+                    aria-pressed={fastMode}
+                    className={`min-w-[78px] min-h-[36px] px-2.5 rounded-lg text-[11px] font-mono font-bold border cursor-pointer ${
+                      fastMode
+                        ? 'bg-[#D4A14A]/20 text-[#FDE68A] border-[#D4A14A]/60'
+                        : 'bg-[#212630] text-[#9DA5B4] border-[#2D333D]'
+                    }`}
+                  >
+                    Speed {fastMode ? '2×' : '1×'}
+                  </button>
+                )}
+              </div>
             )}
 
             <div className="grid grid-cols-2 gap-1.5">

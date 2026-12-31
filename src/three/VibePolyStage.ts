@@ -173,6 +173,7 @@ export class VibePolyStage {
   private autoFollowActive = false;
   private autoFollowOverridden = false;
   private autoFollowReturnTimer = 0;
+  private fastMode = false;
   private lastDiceCenter = { x: -3.15, z: 3.95 };
   private wasInAuction = false;
   private activePreset: CameraPreset = 'overview';
@@ -807,6 +808,10 @@ export class VibePolyStage {
     };
   }
 
+  public setFastMode(enabled: boolean) {
+    this.fastMode = enabled;
+  }
+
   public setAutoFollowMove(enabled: boolean) {
     this.autoFollowMove = enabled;
     if (!enabled && this.autoFollowActive) {
@@ -993,7 +998,10 @@ export class VibePolyStage {
         sawDiceRoll = true;
         this.movementInFlight = true;
         this.startDiceAnimation(ev.die1, ev.die2, ev.animSeed);
-        this.hopDelayTimer = Math.max(this.hopDelayTimer, DICE_SETTLE_PAUSE);
+        this.hopDelayTimer = Math.max(
+          this.hopDelayTimer,
+          this.fastMode ? 0.14 : DICE_SETTLE_PAUSE
+        );
       } else if (ev.type === 'TOKEN_MOVED') {
         const waypoints = ev.path.map((idx) => this.findPlayerSlot(state, ev.playerId, idx));
         if (waypoints.length > 0) {
@@ -1003,7 +1011,9 @@ export class VibePolyStage {
             waypoints,
             segmentIndex: 0,
             segmentElapsed: 0,
-            segmentDuration: ev.instant ? 0.055 : HOP_SEGMENT_DURATION,
+            segmentDuration: ev.instant
+              ? this.fastMode ? 0.04 : 0.055
+              : this.fastMode ? 0.075 : HOP_SEGMENT_DURATION,
             startX: 0,
             startZ: 0,
             segmentStarted: false,
@@ -1133,7 +1143,7 @@ export class VibePolyStage {
       die1,
       die2,
       elapsed: 0,
-      duration: DICE_ROLL_DURATION,
+      duration: this.fastMode ? 0.52 : DICE_ROLL_DURATION,
       startQ1: this.dice1Obj.mesh.quaternion.clone(),
       startQ2: this.dice2Obj.mesh.quaternion.clone(),
       targetQ1: getDieTopQuaternion(die1, spots.die1.yaw),

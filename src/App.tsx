@@ -241,6 +241,7 @@ export default function App() {
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('overview');
   const [cameraTrigger, setCameraTrigger] = useState(0);
   const [autoFollowMove, setAutoFollowMove] = useState(true);
+  const [fastMode, setFastMode] = useState(false);
   const [view2D, setView2D] = useState(false);
   const [webglLost, setWebglLost] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -308,6 +309,7 @@ export default function App() {
   const lastNonBirdPresetRef = useRef<CameraPreset>('overview');
   const isReconnectingRef = useRef(false);
   const moveTimerRef = useRef<number | null>(null);
+  const handleRollRef = useRef<() => void>(() => {});
   const pendingRedirectRef = useRef<GameEvent[] | null>(null);
   const p2pRef = useRef<P2PRoomClient | null>(null);
   const cloudRef = useRef<CloudRoomClient | null>(null);
@@ -662,7 +664,7 @@ export default function App() {
       const tId = window.setTimeout(() => {
         const decision = decideBotTradeResponse(stateRef.current, botTrade, Date.now());
         if (decision) applyAction(decision, stateRef.current.mode === 'p2p');
-      }, 950);
+      }, fastMode ? 450 : 950);
       return () => window.clearTimeout(tId);
     }
 
@@ -673,7 +675,7 @@ export default function App() {
         const tId = window.setTimeout(() => {
           const fresh = decideBotAuctionAction(stateRef.current, Date.now());
           if (fresh) applyAction(fresh, stateRef.current.mode === 'p2p');
-        }, 700);
+        }, fastMode ? 350 : 700);
         return () => window.clearTimeout(tId);
       }
       return;
@@ -685,10 +687,10 @@ export default function App() {
     if (!ap || (!ap.isBot && !isBotProxiedPlayer(gameState, ap)) || ap.bankrupt) return;
 
     const delayMs = gameState.activeCard
-      ? 6400
+      ? fastMode ? 2800 : 4600
       : gameState.phase === 'rolling'
-        ? 950
-        : 1650;
+        ? fastMode ? 450 : 950
+        : fastMode ? 750 : 1450;
 
     const tId = window.setTimeout(() => {
       const cur = stateRef.current;
@@ -737,7 +739,7 @@ export default function App() {
     }, delayMs);
 
     return () => window.clearTimeout(tId);
-  }, [gameState, isHostClient, isAnimatingMove, rentPopup, applyAction]);
+  }, [gameState, isHostClient, isAnimatingMove, rentPopup, fastMode, applyAction]);
 
   // Tab title notification for P2P turn changes
   useEffect(() => {
@@ -827,6 +829,9 @@ export default function App() {
         } else if (rentPopup) {
           e.preventDefault();
           setRentPopup(null);
+        } else if (isMyTurn && gameState.phase === 'rolling' && !diceStatusLabel) {
+          e.preventDefault();
+          handleRollRef.current();
         } else if (isMyTurn && gameState.phase === 'action' && gameState.pendingBuySpaceIndex !== null && actingPlayerId) {
           const sp = gameState.spaces[gameState.pendingBuySpaceIndex];
           const me = gameState.players.find((p) => p.id === actingPlayerId);
@@ -847,6 +852,7 @@ export default function App() {
     debtModalOpen,
     isAnimatingMove,
     isMyTurn,
+    diceStatusLabel,
     actingPlayerId,
     applyAction,
   ]);
@@ -1765,6 +1771,15 @@ export default function App() {
   }, []);
 
   const show3D = !view2D && !webglLost;
+
+  // Immediately clear movement lock if user switches to 2D or WebGL context is lost mid-hop
+  useEffect(() => {
+    if (!show3D && isAnimatingMove) {
+      finishMovement();
+    }
+  }, [show3D, isAnimatingMove, finishMovement]);
+
+  handleRollRef.current = handleRoll;
   const secondsLeft = gameState.turnDeadline
     ? Math.max(0, Math.ceil((gameState.turnDeadline - timerTick) / 1000))
     : null;
@@ -1799,6 +1814,7 @@ export default function App() {
           titleOrbit={gameState.phase === 'lobby'}
           selectedSpaceIndex={selectedSpaceIndex}
           autoFollowMove={autoFollowMove}
+          fastMode={fastMode}
           onSelectSpace={(idx) => setSelectedSpaceIndex(idx)}
           onWebGLContextLost={() => {
             setWebglLost(true);
@@ -2407,6 +2423,7 @@ export default function App() {
             graphicsTier={graphicsTier}
             cameraPreset={cameraPreset}
             autoFollowMove={autoFollowMove}
+            fastMode={fastMode}
             view2D={!show3D}
             muted={muted}
             hudHidden={hudHidden}
@@ -2461,6 +2478,7 @@ export default function App() {
             }
             onToggleBirdEye={handleToggleBirdEye}
             onToggleAutoFollow={() => setAutoFollowMove((prev) => !prev)}
+            onToggleFastMode={() => setFastMode((prev) => !prev)}
             onCameraPreset={handleCameraPreset}
             onGraphicsTier={handleGraphicsTierChange}
             onToggle2D={() => {
@@ -2485,7 +2503,7 @@ export default function App() {
         );
         const cardAutoCloseMs =
           cardPlayer && (cardPlayer.isBot || isBotProxiedPlayer(gameState, cardPlayer))
-            ? 6400
+            ? fastMode ? 2800 : 4600
             : undefined;
         return (
           <CardModal
