@@ -273,6 +273,7 @@ export default function App() {
   );
 
   const [selectedSpaceIndex, setSelectedSpaceIndex] = useState<number | null>(null);
+  const [confirmReturnOpen, setConfirmReturnOpen] = useState(false);
   const [tradeTarget, setTradeTarget] = useState<{
     toPlayerId: string;
     initialOffer?: TradeOffer | null;
@@ -1972,7 +1973,13 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => void handleReturnToLobby()}
+                onClick={() => {
+                  if (gameState.phase === 'game_over') {
+                    void handleReturnToLobby();
+                  } else {
+                    setConfirmReturnOpen(true);
+                  }
+                }}
                 title="Return to Lobby"
                 aria-label="Return to Lobby"
                 className="p-1 rounded-md text-[#9DA5B4] hover:text-[#F2F4F7] hover:bg-[#212630] cursor-pointer"
@@ -2371,12 +2378,13 @@ export default function App() {
             </div>
           )}
 
-          {/* Landed Property Purchase Prompt (shows logo, price, rent & Full Set badge) */}
+          {/* Prominent Centered Landed Property Decision Card */}
           {!isAnimatingMove &&
             !hudHidden &&
             gameState.phase === 'action' &&
             gameState.pendingBuySpaceIndex !== null &&
             isMyTurn &&
+            selectedSpaceIndex === null &&
             !gameState.activeCard &&
             !rentPopup &&
             actingPlayerId && (
@@ -2661,6 +2669,46 @@ export default function App() {
           }
           onClose={() => setDebtModalOpen(false)}
         />
+      )}
+
+      {/* Confirm Return to Lobby Dialog */}
+      {confirmReturnOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0C0F14]/70 backdrop-blur-[2px] p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm return to lobby"
+        >
+          <div className="vp-modal-in w-full max-w-[360px] rounded-2xl bg-[#151920] border border-[#2D333D] shadow-2xl p-5 space-y-4">
+            <div className="space-y-1">
+              <h2 className="font-display font-bold text-lg text-[#F2F4F7]">
+                Leave current match?
+              </h2>
+              <p className="text-xs text-[#9DA5B4] leading-relaxed">
+                Returning to the lobby will exit this active game. You can also export a save JSON from the bottom dock first.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmReturnOpen(false)}
+                className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#262C37] text-[#CBD5E1] hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmReturnOpen(false);
+                  void handleReturnToLobby();
+                }}
+                className="px-3.5 py-2 rounded-lg text-xs font-bold bg-[#DC2626] text-white hover:bg-[#EF4444] cursor-pointer"
+              >
+                Return to Lobby
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* 2D Title Deed Inspector Modal */}

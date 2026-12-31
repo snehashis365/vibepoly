@@ -170,7 +170,9 @@ export function BottomDock({
                   ? active?.inTaxAudit
                     ? 'Roll Doubles'
                     : state.doublesStreak > 0 && state.lastDice && state.lastDice[0] === state.lastDice[1]
-                      ? 'Roll Again!'
+                      ? state.doublesStreak >= 2
+                        ? 'Roll Again! (3rd = Jail)'
+                        : 'Roll Again! (Doubles)'
                       : 'Roll Dice'
                   : `Waiting (${active?.name})`}
               </button>

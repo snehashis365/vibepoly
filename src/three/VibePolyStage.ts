@@ -864,6 +864,19 @@ export class VibePolyStage {
     }
     this.wasInAuction = inAuction;
 
+    // If player just bought/declined while auto-follow was holding closeup, trigger smooth return
+    const motionBusyNow = Boolean(this.diceAnim || this.hopDelayTimer > 0 || this.hopQueue.length > 0);
+    if (
+      this.autoFollowActive &&
+      !this.autoFollowOverridden &&
+      !this.wasInAuction &&
+      !motionBusyNow &&
+      state.pendingBuySpaceIndex === null &&
+      this.autoFollowReturnTimer === 0
+    ) {
+      this.autoFollowReturnTimer = 0.45;
+    }
+
     // Update 3D tile footers (list price when unowned -> current rent when owned/upgraded)
     this.tileAtlas.updateTileFooters(
       state.spaces.map((s) => getBoardSpaceFooter(state, s))
@@ -1524,19 +1537,24 @@ export class VibePolyStage {
       this.callbacks.onMovementComplete?.();
     }
 
-    // Gently return to Overview after an auto-follow move finishes (unless overridden or in auction)
+    // Gently return to Overview after an auto-follow move finishes (hold while deciding Buy/Auction)
     if (this.autoFollowReturnTimer > 0) {
-      this.autoFollowReturnTimer = Math.max(0, this.autoFollowReturnTimer - dt);
-      active = true;
-      if (this.autoFollowReturnTimer === 0) {
-        this.autoFollowActive = false;
-        if (
-          this.activePreset === 'overview' &&
-          !this.autoFollowOverridden &&
-          !this.wasInAuction &&
-          !this.titleOrbitEnabled
-        ) {
-          this.cameraGoal = this.computePresetGoal('overview');
+      const awaitingBuyDecision =
+        this.currentState?.phase === 'action' &&
+        this.currentState.pendingBuySpaceIndex !== null;
+      if (!awaitingBuyDecision) {
+        this.autoFollowReturnTimer = Math.max(0, this.autoFollowReturnTimer - dt);
+        active = true;
+        if (this.autoFollowReturnTimer === 0) {
+          this.autoFollowActive = false;
+          if (
+            this.activePreset === 'overview' &&
+            !this.autoFollowOverridden &&
+            !this.wasInAuction &&
+            !this.titleOrbitEnabled
+          ) {
+            this.cameraGoal = this.computePresetGoal('overview');
+          }
         }
       }
     }

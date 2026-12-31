@@ -108,6 +108,33 @@ export function AuctionBar({ state, actingPlayerId, onBid, onPass, onExpire }: A
     ? 100
     : Math.max(0, Math.min(100, ((auction.endsAt - now) / (totalDurationSec * 1000)) * 100));
 
+  // Keyboard shortcuts during local turn-based auctions: P = Pass, 1-4 = Quick Bid
+  useEffect(() => {
+    if (!isLocal || !bidder) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (typing) return;
+      if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        handlePassClick();
+      } else if (e.key >= '1' && e.key <= String(quickBids.length)) {
+        const amt = quickBids[Number(e.key) - 1];
+        if (amt !== undefined && bidder.cash >= amt) {
+          e.preventDefault();
+          handleBidClick(amt);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   return (
     <div className="vp-bar-in fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(680px,95vw)] max-h-[42dvh] md:max-h-none overflow-y-auto rounded-xl bg-[#151920]/96 border border-[#D4A14A]/70 shadow-2xl px-3.5 md:px-4 py-3 text-[#F2F4F7] pointer-events-auto">
       {!isLocal && (
