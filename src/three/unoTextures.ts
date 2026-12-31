@@ -596,8 +596,21 @@ export class UnoTextureCache {
     ctx.textAlign = 'left';
     ctx.font = '800 24px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.fillStyle = '#ffffff';
-    const display = (isBot ? `${name} · BOT` : name).slice(0, 14);
+    const display = (isBot ? name.replace(/\s*bot$/i, '') : name).slice(0, 14);
     ctx.fillText(display, 84, 43);
+
+    if (isBot) {
+      const textW = ctx.measureText(display).width;
+      const bx = Math.min(w - 66, 94 + textW);
+      drawRoundedRect(ctx, bx, 31, 44, 22, 8);
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.font = '800 12px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText('BOT', bx + 22, 43);
+      ctx.textAlign = 'left';
+    }
 
     ctx.font = '700 19px "DM Sans", system-ui, sans-serif';
     ctx.fillStyle = '#cbd5e1';

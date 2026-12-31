@@ -153,11 +153,11 @@ export class Uno3DStage {
 
     const w = Math.max(1, container.clientWidth);
     const h = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(w < 640 ? 52 : 42, w / h, 0.2, 70);
-    this.camera.position.set(0, 5.45, 8.35);
+    this.camera = new THREE.PerspectiveCamera(w < 640 ? 54 : 44, w / h, 0.2, 70);
+    this.camera.position.set(0, 6.1, 9.6);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.target.set(0, 0.48, -0.1);
+    this.controls.target.set(0, 0.55, 0.35);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.minDistance = 6.2;
@@ -272,8 +272,8 @@ export class Uno3DStage {
       depthTest: false,
     });
     this.drawCountSprite = new THREE.Sprite(badgeMat);
-    this.drawCountSprite.scale.set(0.95, 0.47, 1);
-    this.drawCountSprite.position.set(DRAW_PILE_POS.x, 1.0, DRAW_PILE_POS.z + 0.9);
+    this.drawCountSprite.scale.set(0.76, 0.38, 1);
+    this.drawCountSprite.position.set(DRAW_PILE_POS.x, 0.28, DRAW_PILE_POS.z + 1.05);
     this.scene.add(this.drawCountSprite);
 
     const hitGeo = new THREE.BoxGeometry(CARD_W + 0.35, 0.9, CARD_H + 0.35);
@@ -384,7 +384,7 @@ export class Uno3DStage {
           metalness: 0.0,
           envMapIntensity: 0.05,
           toneMapped: false,
-          color: dimmed ? '#8b93a6' : '#ffffff',
+          color: dimmed ? '#b8bfcc' : '#ffffff',
         })
       : this.backMat;
 
@@ -851,8 +851,8 @@ export class Uno3DStage {
     const n = cards.length;
     if (n === 0) return;
 
-    const maxSpread = Math.min(7.6, Math.max(1.8, n * 0.78));
-    const curveRadius = 9.5;
+    const maxSpread = Math.min(7.2, Math.max(1.8, n * 0.72));
+    const curveRadius = 9.0;
 
     cards.forEach((card, idx) => {
       const playable =
@@ -870,18 +870,18 @@ export class Uno3DStage {
 
       const t = n === 1 ? 0 : (idx / (n - 1)) * 2 - 1;
       const x = t * (maxSpread / 2);
-      const zCurve = 4.35 + (1 - Math.cos(t * 0.55)) * curveRadius * 0.14;
-      const liftY = selected ? 1.88 : playable ? 1.56 : 1.32;
+      const zCurve = 4.05 + (1 - Math.cos(t * 0.52)) * curveRadius * 0.13;
+      const liftY = selected ? 1.56 : playable ? 1.32 : 1.08;
       const zDepth = zCurve + idx * 0.014;
 
       const mesh = this.createCardMesh(card, true, this.isMyTurn && !playable);
-      mesh.scale.set(0.95, 0.95, 0.95);
+      mesh.scale.set(0.84, 0.84, 0.84);
       mesh.position.set(x, liftY, zDepth);
 
       mesh.rotation.order = 'YXZ';
-      mesh.rotation.x = Math.PI * 0.34;
-      mesh.rotation.y = -t * 0.18;
-      mesh.rotation.z = -t * 0.1;
+      mesh.rotation.x = Math.PI * 0.31;
+      mesh.rotation.y = -t * 0.16;
+      mesh.rotation.z = -t * 0.08;
 
       this.handGroup.add(mesh);
       this.handEntries.push({
@@ -1074,9 +1074,9 @@ export class Uno3DStage {
     for (let i = 0; i < this.handEntries.length; i++) {
       const entry = this.handEntries[i];
       const hovered = entry.card.id === this.hoveredCardId && entry.playable && !this.activeStep;
-      const idleBob = entry.playable && !this.activeStep ? Math.sin(this.elapsedTotal * 3 + i * 0.5) * 0.035 : 0;
-      const targetY = entry.basePos.y + idleBob + (hovered ? 0.44 : 0);
-      const targetScale = hovered || entry.selected ? 1.08 : 0.95;
+      const idleBob = entry.playable && !this.activeStep ? Math.sin(this.elapsedTotal * 3 + i * 0.5) * 0.03 : 0;
+      const targetY = entry.basePos.y + idleBob + (hovered ? 0.38 : 0);
+      const targetScale = hovered || entry.selected ? 0.96 : 0.84;
       entry.mesh.position.y = THREE.MathUtils.lerp(entry.mesh.position.y, targetY, dt * 14);
       const s = THREE.MathUtils.lerp(entry.mesh.scale.x, targetScale, dt * 14);
       entry.mesh.scale.set(s, s, s);
@@ -1085,11 +1085,11 @@ export class Uno3DStage {
     // Subtle camera impact shake
     if (this.cameraShake > 0.002) {
       this.controls.target.x = (Math.random() - 0.5) * this.cameraShake;
-      this.controls.target.y = 0.48 + (Math.random() - 0.5) * this.cameraShake * 0.6;
+      this.controls.target.y = 0.55 + (Math.random() - 0.5) * this.cameraShake * 0.6;
       this.cameraShake = THREE.MathUtils.lerp(this.cameraShake, 0, dt * 10);
     } else {
       this.controls.target.x = THREE.MathUtils.lerp(this.controls.target.x, 0, dt * 8);
-      this.controls.target.y = THREE.MathUtils.lerp(this.controls.target.y, 0.48, dt * 8);
+      this.controls.target.y = THREE.MathUtils.lerp(this.controls.target.y, 0.55, dt * 8);
     }
 
     this.controls.update();
@@ -1097,8 +1097,8 @@ export class Uno3DStage {
   };
 
   resetCamera(): void {
-    this.camera.position.set(0, 5.45, 8.35);
-    this.controls.target.set(0, 0.48, -0.1);
+    this.camera.position.set(0, 6.1, 9.6);
+    this.controls.target.set(0, 0.55, 0.35);
     this.controls.update();
   }
 

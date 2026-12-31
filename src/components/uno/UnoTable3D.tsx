@@ -337,13 +337,17 @@ export const UnoTable3D: React.FC<UnoTable3DProps> = ({
           <span
             className={[
               'hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-semibold border backdrop-blur-md',
-              connectionStatus === 'connected'
+              connectionStatus === 'connected' || view.players.some((p) => p.isBot)
                 ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
                 : 'bg-amber-500/15 border-amber-400/30 text-amber-200',
             ].join(' ')}
           >
             <span className="w-1.5 h-1.5 rounded-full bg-current" />
-            {connectionStatus === 'connected' ? 'Live' : connectionStatus}
+            {connectionStatus === 'connected'
+              ? 'Live'
+              : view.players.every((p) => p.isBot || p.id === viewerId)
+                ? 'Solo'
+                : connectionStatus}
           </span>
         </div>
       </header>

@@ -196,6 +196,18 @@ export const UnoShell: React.FC<UnoShellProps> = ({
     void leaveRoom().then(() => onExitToVibePoly());
   }, [leaveRoom, onExitToVibePoly]);
 
+  const handleStepStart = useCallback(
+    (events: UnoLogEvent[]) => {
+      if (events.length === 0) return;
+      const last = events[events.length - 1];
+      showToast(last.message);
+      for (const ev of events) {
+        playUnoEventAudio(ev);
+      }
+    },
+    [showToast]
+  );
+
   if (!roomState || roomState.phase === 'lobby') {
     return (
       <UnoLobbyModal
@@ -214,18 +226,6 @@ export const UnoShell: React.FC<UnoShellProps> = ({
       />
     );
   }
-
-  const handleStepStart = useCallback(
-    (events: UnoLogEvent[]) => {
-      if (events.length === 0) return;
-      const last = events[events.length - 1];
-      showToast(last.message);
-      for (const ev of events) {
-        playUnoEventAudio(ev);
-      }
-    },
-    [showToast]
-  );
 
   if (viewMode === '3d') {
     return (
