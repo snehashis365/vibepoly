@@ -6,6 +6,7 @@ import {
   Copy,
   Crown,
   Lock,
+  Pencil,
   Play,
   Plus,
   Radio,
@@ -619,8 +620,9 @@ export function LobbyModal({
 
               <div className="flex items-center gap-2.5">
                 <label
-                  title="Upload optional avatar image"
-                  className="relative w-11 h-11 rounded-full flex items-center justify-center border-2 cursor-pointer overflow-hidden shrink-0"
+                  title="Change avatar image"
+                  aria-label="Change avatar image"
+                  className="group relative w-11 h-11 rounded-full flex items-center justify-center border-2 cursor-pointer overflow-hidden shrink-0"
                   style={{ borderColor: profile.accentColor, backgroundColor: '#151920' }}
                 >
                   {profile.avatarDataUrl ? (
@@ -637,6 +639,12 @@ export function LobbyModal({
                       {(nameDraft || profile.name || 'P').slice(0, 1).toUpperCase()}
                     </span>
                   )}
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity"
+                  >
+                    <Pencil className="w-4 h-4 text-white drop-shadow" />
+                  </span>
                   <input
                     type="file"
                     accept="image/*"
