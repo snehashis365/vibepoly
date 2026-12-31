@@ -42,15 +42,21 @@ export const PLAYER_ACCENT_COLORS = [
   '#FF1777', // Hot Magenta
 ] as const;
 
-export const TOKEN_OPTIONS: { id: TokenShape; label: string; description: string }[] = [
-  { id: 'sports_car', label: 'Sports Car', description: 'Low-slung coupe' },
-  { id: 'private_jet', label: 'Private Jet', description: 'Swept-wing jet' },
-  { id: 'espresso_cup', label: 'Espresso Cup', description: 'Cafe mug & saucer' },
-  { id: 'shopping_bag', label: 'Shopping Bag', description: 'Boutique tote' },
-  { id: 'card_stack', label: 'Card Stack', description: 'Stacked metallic cards' },
-  { id: 'courier_box', label: 'Courier Box', description: 'Taped parcel crate' },
-  { id: 'smartphone', label: 'Smartphone', description: 'Sleek glass handset' },
-  { id: 'diamond', label: 'Diamond', description: 'Faceted crown gem' },
+export const TOKEN_OPTIONS: {
+  id: TokenShape;
+  label: string;
+  description: string;
+  rimHex: string;
+  inlayHex: string;
+}[] = [
+  { id: 'sports_car', label: 'Gold Brass', description: 'Warm brushed gold rim', rimHex: '#E6B44C', inlayHex: '#FFF8DC' },
+  { id: 'private_jet', label: 'Brushed Chrome', description: 'Crisp silver bezel', rimHex: '#D8DEE9', inlayHex: '#FFFFFF' },
+  { id: 'espresso_cup', label: 'Copper Bronze', description: 'Rich forged bronze', rimHex: '#C97B4B', inlayHex: '#FBE8DA' },
+  { id: 'shopping_bag', label: 'Rose Gold', description: 'Satin blush metallic', rimHex: '#E8A598', inlayHex: '#FFF0EC' },
+  { id: 'card_stack', label: 'Obsidian', description: 'Matte gunmetal edge', rimHex: '#333C4D', inlayHex: '#94A3B8' },
+  { id: 'courier_box', label: 'Champagne', description: 'Soft platinum gold', rimHex: '#DFC79A', inlayHex: '#FAF5E8' },
+  { id: 'smartphone', label: 'Cobalt Steel', description: 'Cool anodized blue', rimHex: '#5B9BD5', inlayHex: '#E0F2FE' },
+  { id: 'diamond', label: 'Royal Pearl', description: 'Lustrous ivory crown', rimHex: '#F3EFE6', inlayHex: '#E6B44C' },
 ];
 
 export const RULES_PRESETS: Record<Exclude<RulesPreset, 'custom'>, HouseRules> = {

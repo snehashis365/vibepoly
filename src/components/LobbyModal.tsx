@@ -725,7 +725,7 @@ export function LobbyModal({
                 })}
               </div>
 
-              {/* 3D Token Pieces with Taken Badges */}
+              {/* 3D Medallion Rim Finishes with Taken Badges */}
               <div className="grid grid-cols-2 gap-1.5 pt-1">
                 {TOKEN_OPTIONS.map((t) => {
                   const takenBy = taken.tokens.get(t.id);
@@ -744,13 +744,21 @@ export function LobbyModal({
                             : 'bg-[#151920] border-[#2D333D] text-[#9DA5B4] hover:text-[#F2F4F7] cursor-pointer'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className={`font-semibold truncate ${takenBy ? 'line-through decoration-[#64748B]' : ''}`}>
-                          {t.label}
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-3 h-3 rounded-full shrink-0 border border-black/30 shadow-inner"
+                            style={{
+                              background: `radial-gradient(circle at 35% 35%, ${t.inlayHex}, ${t.rimHex})`,
+                            }}
+                          />
+                          <span className={`font-semibold truncate ${takenBy ? 'line-through decoration-[#64748B]' : ''}`}>
+                            {t.label}
+                          </span>
                         </span>
                         {takenBy && <Lock className="w-3 h-3 shrink-0 text-[#D4A14A]/80" />}
                       </div>
-                      <div className={`text-[10px] truncate ${takenBy ? 'text-[#CBD5E1]' : 'opacity-75'}`}>
+                      <div className={`text-[10px] truncate pl-[18px] ${takenBy ? 'text-[#CBD5E1]' : 'opacity-75'}`}>
                         {takenBy ? `Taken · ${takenBy}` : t.description}
                       </div>
                     </button>

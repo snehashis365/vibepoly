@@ -8,6 +8,7 @@ import {
   buildCenterBoardTexture,
   buildContactShadowTexture,
   buildTileAtlas,
+  getPlayerInitials,
   type TileAtlas,
 } from './atlas';
 import {
@@ -134,7 +135,15 @@ export class VibePolyStage {
 
   private tokenMeshes = new Map<
     string,
-    { handle: PlayerTokenHandle; group: THREE.Group; shape: TokenShape; color: string; initial: string }
+    {
+      handle: PlayerTokenHandle;
+      group: THREE.Group;
+      shape: TokenShape;
+      color: string;
+      initial: string;
+      avatarUrl: string | null;
+      activeBlend: number;
+    }
   >();
   private dice1Obj: { mesh: THREE.Mesh; dispose: () => void };
   private dice2Obj: { mesh: THREE.Mesh; dispose: () => void };
@@ -151,7 +160,6 @@ export class VibePolyStage {
   private movementInFlight = false;
   private activeBeacon: THREE.Group;
   private activeBeaconRingMat: THREE.MeshBasicMaterial;
-  private activeBeaconArrow: THREE.Mesh;
   private activePlayerId: string | null = null;
   private pingRing: THREE.Mesh;
   private pingAnim: PingAnim | null = null;
@@ -288,7 +296,7 @@ export class VibePolyStage {
     // Build tabletop & board
     this.hoverRing = this.buildBoardAndTable();
 
-    // Active player locator beacon (double high-contrast ring + floating downward chevron arrow)
+    // Active player locator beacon (double high-contrast ground halo under the elevated chess pawn)
     this.activeBeacon = new THREE.Group();
     this.activeBeaconRingMat = new THREE.MeshBasicMaterial({
       color: '#FFD600',
@@ -301,7 +309,7 @@ export class VibePolyStage {
     innerHalo.rotation.x = -Math.PI / 2;
     innerHalo.position.y = 0.036;
     const outerHalo = new THREE.Mesh(
-      new THREE.RingGeometry(0.82, 0.9, 32),
+      new THREE.RingGeometry(0.82, 0.92, 32),
       new THREE.MeshBasicMaterial({
         color: '#FFFFFF',
         transparent: true,
@@ -312,21 +320,7 @@ export class VibePolyStage {
     );
     outerHalo.rotation.x = -Math.PI / 2;
     outerHalo.position.y = 0.034;
-    this.activeBeaconArrow = new THREE.Mesh(
-      new THREE.ConeGeometry(0.28, 0.48, 4),
-      new THREE.MeshBasicMaterial({ color: '#FFD600', depthTest: false })
-    );
-    this.activeBeaconArrow.rotation.x = Math.PI;
-    this.activeBeaconArrow.position.y = 3.05;
-    this.activeBeaconArrow.renderOrder = 35;
-    const arrowTipRim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.21, 0.036, 6, 4),
-      new THREE.MeshBasicMaterial({ color: '#FFFFFF', depthTest: false })
-    );
-    arrowTipRim.rotation.x = Math.PI / 2;
-    arrowTipRim.position.y = 3.25;
-    arrowTipRim.renderOrder = 36;
-    this.activeBeacon.add(innerHalo, outerHalo, this.activeBeaconArrow, arrowTipRim);
+    this.activeBeacon.add(innerHalo, outerHalo);
     this.activeBeacon.visible = false;
     this.scene.add(this.activeBeacon);
 
@@ -848,25 +842,44 @@ export class VibePolyStage {
 
     for (const p of state.players) {
       if (p.bankrupt) continue;
-      const initial = (p.name.trim()[0] || '?').toUpperCase();
+      const initial = getPlayerInitials(p.name);
+      const avatarUrl = p.avatarDataUrl ?? null;
       let entry = this.tokenMeshes.get(p.id);
       if (
         !entry ||
         entry.shape !== p.tokenShape ||
         entry.color !== p.accentColor ||
-        entry.initial !== initial
+        entry.initial !== initial ||
+        entry.avatarUrl !== avatarUrl
       ) {
+        const prevBlend = entry ? entry.activeBlend : p.id === this.activePlayerId ? 1 : 0;
         if (entry) {
           this.scene.remove(entry.group);
           entry.handle.dispose();
         }
-        const handle = createPlayerToken(p.tokenShape, p.accentColor, this.shadowTex, initial);
+        const handle = createPlayerToken(
+          p.tokenShape,
+          p.accentColor,
+          this.shadowTex,
+          initial,
+          avatarUrl,
+          () => this.requestRender()
+        );
+        handle.setActiveBlend(prevBlend);
         const s = p.id === this.activePlayerId ? TOKEN_ACTIVE_SCALE : TOKEN_REST_SCALE;
         handle.group.scale.setScalar(s);
         const slot = this.findPlayerSlot(state, p.id, p.position);
         handle.group.position.set(slot.x, BOARD_TOP_Y + 0.012, slot.z);
         this.scene.add(handle.group);
-        entry = { handle, group: handle.group, shape: p.tokenShape, color: p.accentColor, initial };
+        entry = {
+          handle,
+          group: handle.group,
+          shape: p.tokenShape,
+          color: p.accentColor,
+          initial,
+          avatarUrl,
+          activeBlend: prevBlend,
+        };
         this.tokenMeshes.set(p.id, entry);
       }
     }
@@ -959,9 +972,7 @@ export class VibePolyStage {
       const isActive = p.id === this.activePlayerId;
       const s = isActive ? TOKEN_ACTIVE_SCALE : TOKEN_REST_SCALE;
       entry.group.scale.set(s, s, s);
-      entry.handle.pinSprite.position.set(0, isActive ? 1.32 : 1.18, 0);
-      entry.handle.pinSprite.scale.set(isActive ? 0.54 : 0.44, isActive ? 0.54 : 0.44, 1);
-      entry.handle.pinSprite.renderOrder = isActive ? 30 : 20;
+      entry.handle.setActiveBlend(entry.activeBlend);
     }
     this.updateActiveBeacon();
   }
@@ -1352,6 +1363,17 @@ export class VibePolyStage {
         this.pingRing.visible = false;
         this.pingAnim = null;
       } else {
+        active = true;
+      }
+    }
+
+    // Smoothly morph tokens between idle poker-chip medallion (0) and active chess pawn + floating orb (1)
+    for (const [id, entry] of this.tokenMeshes) {
+      const targetBlend = id === this.activePlayerId ? 1 : 0;
+      if (Math.abs(entry.activeBlend - targetBlend) > 0.004) {
+        const next = THREE.MathUtils.damp(entry.activeBlend, targetBlend, 9, dt);
+        entry.activeBlend = Math.abs(next - targetBlend) < 0.008 ? targetBlend : next;
+        entry.handle.setActiveBlend(entry.activeBlend);
         active = true;
       }
     }

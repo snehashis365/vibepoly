@@ -1424,63 +1424,189 @@ function getContrastInk(hex: string): string {
   return lum > 0.56 ? '#111827' : '#FFFFFF';
 }
 
-/** Creates a crisp overhead location-pin blip badge showing the player's initial and high-contrast color. */
-export function buildPlayerPinTexture(initial: string, accentColor: string): THREE.CanvasTexture {
-  const size = 128;
+/** Derives clean 1-2 character uppercase initials from a player display name. */
+export function getPlayerInitials(name: string): string {
+  const cleaned = name.trim();
+  if (!cleaned) return '?';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  const word = parts[0];
+  return word.length >= 2 ? word.slice(0, 2).toUpperCase() : word.toUpperCase();
+}
+
+function drawAvatarOrInitials(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  initials: string,
+  accentColor: string,
+  img?: HTMLImageElement | null
+) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
+
+  if (img) {
+    const scale = Math.max((radius * 2) / img.width, (radius * 2) / img.height);
+    const drawW = img.width * scale;
+    const drawH = img.height * scale;
+    ctx.drawImage(img, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+  } else {
+    const grad = ctx.createRadialGradient(
+      cx - radius * 0.3,
+      cy - radius * 0.3,
+      radius * 0.1,
+      cx,
+      cy,
+      radius
+    );
+    grad.addColorStop(0, accentColor);
+    grad.addColorStop(1, '#0F172A');
+    ctx.fillStyle = grad;
+    ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+
+    ctx.fillStyle = '#FFFFFF';
+    const text = (initials || '?').slice(0, 2).toUpperCase();
+    const fontSize = Math.round(radius * (text.length === 1 ? 1.12 : 0.88));
+    ctx.font = `900 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = 8;
+    ctx.fillText(text, cx, cy + 2);
+  }
+  ctx.restore();
+}
+
+function loadAvatarImage(
+  avatarDataUrl: string | null | undefined,
+  onLoaded: (img: HTMLImageElement) => void
+) {
+  if (!avatarDataUrl || typeof Image === 'undefined') return;
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => onLoaded(img);
+  img.src = avatarDataUrl;
+}
+
+/** Creates a 256×256 circular top-face texture for the idle poker-chip medallion (avatar photo or 1-2 letter initials). */
+export function buildPlayerMedallionTexture(
+  initials: string,
+  accentColor: string,
+  avatarDataUrl?: string | null,
+  onLoad?: () => void
+): THREE.CanvasTexture {
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, size, size);
-
   const cx = size / 2;
-  const cy = 48;
-  const r = 38;
+  const cy = size / 2;
+  const outerR = size * 0.49;
 
-  // Crisp soft drop shadow so the pin pops over white tiles
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.45)';
-  ctx.shadowBlur = 10;
-  ctx.shadowOffsetY = 4;
+  const paint = (img?: HTMLImageElement | null) => {
+    ctx.clearRect(0, 0, size, size);
 
-  // White outer pointer teardrop
-  ctx.fillStyle = '#FFFFFF';
-  ctx.beginPath();
-  ctx.arc(cx, cy, r + 6, Math.PI * 0.78, Math.PI * 0.22, false);
-  ctx.lineTo(cx, 118);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+    // Outer white ring framing the medallion face like a premium poker chip inlay
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.fill();
 
-  // Inner accent color teardrop
-  ctx.fillStyle = accentColor;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fill();
+    // Accent trim band
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR - 12, 0, Math.PI * 2);
+    ctx.stroke();
 
-  ctx.beginPath();
-  ctx.moveTo(cx - 17, cy + r - 8);
-  ctx.lineTo(cx + 17, cy + r - 8);
-  ctx.lineTo(cx, 108);
-  ctx.closePath();
-  ctx.fill();
+    // Subtle recessed shadow rim
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR - 21, 0, Math.PI * 2);
+    ctx.stroke();
 
-  // Subtle dark hairline around the inner circle for crisp separation
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.stroke();
+    drawAvatarOrInitials(ctx, cx, cy, outerR - 24, initials, accentColor, img);
+  };
 
-  // Bold initial letter
-  ctx.fillStyle = getContrastInk(accentColor);
-  ctx.font = '900 44px "Plus Jakarta Sans", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(initial.slice(0, 2).toUpperCase(), cx, cy + 2);
-
+  paint(null);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
+
+  loadAvatarImage(avatarDataUrl, (img) => {
+    paint(img);
+    tex.needsUpdate = true;
+    onLoad?.();
+  });
+
+  return tex;
+}
+
+/** Creates a crisp camera-facing circular avatar orb badge for the active player's elevated pawn. */
+export function buildPlayerPinTexture(
+  initial: string,
+  accentColor: string,
+  avatarDataUrl?: string | null,
+  onLoad?: () => void
+): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = 92;
+
+  const paint = (img?: HTMLImageElement | null) => {
+    ctx.clearRect(0, 0, size, size);
+
+    // Soft radiant drop shadow so the floating orb pops over every tile & building
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.52)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 5;
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Thick high-contrast accent ring
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle crisp inner white hairline
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    drawAvatarOrInitials(ctx, cx, cy, r - 2, initial, accentColor, img);
+  };
+
+  paint(null);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+
+  loadAvatarImage(avatarDataUrl, (img) => {
+    paint(img);
+    tex.needsUpdate = true;
+    onLoad?.();
+  });
+
   return tex;
 }
