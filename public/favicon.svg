@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1E2430"/>
+      <stop offset="100%" stop-color="#0F131A"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F7DC7E"/>
+      <stop offset="50%" stop-color="#D4A14A"/>
+      <stop offset="100%" stop-color="#9A6E24"/>
+    </linearGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#EF4444"/>
+      <stop offset="100%" stop-color="#B91C1C"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded dark tabletop badge with gold brass rim -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)" stroke="url(#gold)" stroke-width="3.5"/>
+
+  <!-- Subtle diagonal board-tile sheen -->
+  <rect x="11" y="17" width="42" height="30" rx="6" transform="rotate(-10 32 32)" fill="url(#red)" stroke="#FFFFFF" stroke-width="2.5"/>
+
+  <!-- Crisp V monogram -->
+  <path d="M21 23 L30.5 43 L34.2 42.3 L41.5 20.5 L35.8 21.5 L31.6 35.8 L26.6 22.1 Z" fill="#FFFFFF"/>
+
+  <!-- Small gold die corner pip accent -->
+  <circle cx="49" cy="14" r="4.5" fill="url(#gold)" stroke="#151920" stroke-width="1.5"/>
+</svg>

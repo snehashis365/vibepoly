@@ -1,14 +1,14 @@
 # VibePoly 3D
 
-A serverless, peer-to-peer 3D property-trading board game for **2 to 8 players** built with React 19, TypeScript, Vite, Tailwind CSS, Three.js, and WebRTC (`trystero`). Play offline with pass-and-play and AI bots, or share an invite link for direct browser-to-browser multiplayer—**no backend server, database, login, or API keys required.**
+A 3D property-trading board game for **2 to 8 players** built with React 19, TypeScript, Vite, Tailwind CSS, Three.js, WebRTC (`trystero`), and optional Cloudflare Durable Objects. Play offline with pass-and-play and AI bots, jump into serverless browser-to-browser **P2P** rooms, or use **Cloud Hosted** WebSocket rooms for NAT-proof multiplayer.
 
-> **Platform Status:** Desktop and landscape tablet layouts are polished and ready to play. **Mobile portrait layout is currently a work in progress**—see the [Mobile Layout Improvement Plan](docs/mobile-layout-plan.md) for details and planned fixes.
+> **Highlights:** Hybrid **Medallion → Chess Pawn** 3D avatar tokens (supporting uploaded profile pictures & initials), smart **Auto-Cam** that zooms in on moves and holds during buy decisions, a prominent centered Buy/Auction card, turn-based local auctions, a **Meme Soundboard**, **`1×` / `2×` speed mode**, and full host rematch/lobby controls.
 
 ---
 
 ## Screenshots
 
-| Lobby & House Rules | 3D Hero Overview |
+| Lobby & Medallion Finish Picker | 3D Hero Overview |
 | :---: | :---: |
 | ![VibePoly 3D Lobby and House Rules](docs/screenshots/lobby.png) | ![VibePoly 3D Board Overview](docs/screenshots/board-3d.png) |
 
@@ -25,23 +25,44 @@ A serverless, peer-to-peer 3D property-trading board game for **2 to 8 players**
 ## How to Play
 
 ### 1. Choose a Mode
-- **Local & Bots (Offline):** Configure **2–8 seats** mixing local human players and AI bots (`Easy`, `Medium`, `Hard`). Great for solo games or pass-and-play on a single screen.
-- **Online P2P (Multiplayer):** Enter a custom room code (or use the generated one), click **Enter Private Room**, and share the invite link (`#room=<slug>`) with friends via **Copy Invite**.
-  - Inside a P2P lobby, player **names**, **accent colors**, and **3D tokens** lock automatically once claimed by another player so no two players collide.
+- **Cloud Hosted (Recommended Online):** Create or join an authoritative Cloudflare Durable Object room over WebSockets (`#cloud=<slug>`). Zero NAT/relay issues, server-side RNG, and instant auction sequencing.
+- **Online P2P (Serverless):** Enter a custom room code (or use the generated one), click **Create / Join**, and share the invite link (`#room=<slug>`) with friends via **Copy Invite**.
+  - Inside a lobby, player **names**, **accent colors**, and **metallic medallion rim finishes** lock automatically once claimed by another player so no two players collide.
   - Hosts can fill open seats with AI bots and adjust House Rules before starting.
+- **Local & Bots (Offline):** Configure **2–8 seats** mixing local human players and AI bots (`Easy`, `Medium`, `Hard`). Great for solo games or pass-and-play on a single screen.
 - **Save & Resume:**
   - Use **Export / Import JSON** in the bottom dock to save or reload any match.
-  - If you refresh or reopen the site (with or without the `#room=` invite link), VibePoly checks `localStorage` for your last active P2P room and offers a **Rejoin Last Match?** popup if that room is still live.
+  - If you refresh or reopen the site, VibePoly checks `localStorage` for your last active P2P room and offers a **Rejoin Last Match?** popup if that room is still live.
 
-### 2. Turn Flow
+### 2. Customize Your 3D Piece
+In the Lobby profile panel:
+- Upload an optional **profile picture** (hover the avatar circle to reveal the edit icon) — compressed to a 128×128 JPEG, stored in `localStorage`, and projected directly onto your 3D token.
+- Without a photo, your token cleanly displays bold **1–2 letter initials**.
+- Pick from **8 Accent Colors** and **8 Metallic Rim Finishes** (*Gold Brass*, *Brushed Chrome*, *Copper Bronze*, *Rose Gold*, *Obsidian*, *Champagne*, *Cobalt Steel*, *Royal Pearl*).
+- On the board, **idle players** sit as low-profile poker-chip medallions; the **active player** smoothly rises into a sculpted chess pawn with a floating camera-facing avatar orb (waiting until every hop finishes before transitioning to the next player).
+
+### 3. Camera, Pacing & Controls
+- **Smart Auto-Cam (default `ON` in `Overview`):** Automatically zooms in and tracks moving pieces, holds the close-up while you decide whether to Buy or Auction, and smoothly eases back out to `Overview` afterward. Toggle **`Auto-Cam ON/OFF`** anytime in the dock (persisted in `localStorage`).
+- **Camera Presets:** Switch freely between **`Overview`**, **`Follow`** (persistent close-up tracking across hops & turn changes), **`Dice`** (dynamically frames each roll's seeded landing spot), and **`Bird's-Eye`** (overhead view of all 40 spaces). Clicking any tile highlights it with a gold selection ring on both 3D and 2D boards.
+- **Speed Toggle (`1×` / `2×`):** Speeds up 3D dice/hop animations and bot/card delays (persisted in `localStorage`).
+- **Keyboard Shortcuts:**
+  - `Space` / `Enter` — Roll dice, buy landed property, or dismiss active Card/Rent modals.
+  - `Esc` — Close/minimize active modals (`DeedModal`, `TradeModal`, `CardModal`, `RentModal`, `DebtModal`).
+  - `H` — Hide / show HUD controls.
+  - Local Turn-Based Auctions: `P` to Pass, `1`–`4` for quick bids.
+
+### 4. Host Match Controls & Rematches
+- Clicking the **Home** button during an active match opens a confirmation dialog:
+  - **Host:** Choose **`End Match & Show Standings`**, **`Return to Lobby (Keep Players)`**, or **`Disband & Main Menu`**.
+  - **Guest:** Choose **`Leave Match`**.
+- When a match finishes naturally, the **Game Over** modal offers **`Rematch (Current Lobby)`**, **`Keep Lobby`**, or **`Disband & Menu`**.
+
+### 5. Turn Flow
 1. **Pre-Roll Management:** Before rolling, manage your empire—upgrade owned color sets, sell buildings, mortgage/unmortgage deeds, or send trades.
-2. **Roll & Move:** Click **Roll Dice** (in P2P, peers run a fair SHA-256 Commit-Reveal roll). All landing popups (Buy/Auction, Cards, Casino, Debt) wait until the 3D dice settle and your figure finishes hopping.
-3. **Auto-End Turn:** There is no manual **End Turn** button after rolling. Once your landing action resolves, the turn automatically passes to the next player—or immediately stays with you if you rolled **doubles**.
-4. **Trading from Anywhere:**
-   - Click any player's **Trade icon** in **Players & Activity**.
-   - Click any rival player chip under an owned category header in your **Assets** drawer.
-   - Click any **owned property space** directly on the 3D or 2D board and press **Trade with {Owner}**—the clicked property is pre-selected automatically when tradable.
-   - Off-turn trade offers are **queued** and automatically sent at the start of your next turn if still valid.
+2. **Roll & Move:** Click **Roll Dice** (or press `Space`/`Enter`). All landing popups wait until the 3D dice settle and your piece finishes hopping.
+3. **Prominent Buy / Auction Decision:** Landing on an unowned property opens a centered decision card with brand logo, **`Completes Full Set!`** / **`X of Y owned`** badge, **Price / Cash / Left After**, rent snapshot, and quick **Buy** / **Send to Auction** buttons.
+4. **Auto-End Turn:** Once your landing action resolves, the turn automatically passes—or stays with you if you rolled **doubles** (3rd consecutive double sends you to Jail, with a dock warning at streak 2).
+5. **Trading from Anywhere:** Trade from **Players & Activity**, category rival chips in **Assets**, or directly from any owned tile's **Title Deed**. Off-turn trades queue automatically for your next turn.
 
 ---
 
@@ -52,19 +73,18 @@ A serverless, peer-to-peer 3D property-trading board game for **2 to 8 players**
 - **Upgrades & Even-Build Rule:** Complete a color set to collect `2×` base rent and unlock 5 upgrade tiers (**Pop-Up Store → Retail Shop → Flagship Store → Regional Hub → Global HQ**). Upgrades and sales follow the even-build rule when enabled.
 - **Special Corners & Tax Spaces:**
   - **Payday (#0):** Collect salary every time you pass (`2×` on exact landing if enabled).
-  - **Jail / Just Visiting (#10):** Exit by rolling doubles, paying `₹500` bail, or spending a **Jail Pass** card. Three consecutive doubles send you straight to Jail.
+  - **Jail / Just Visiting (#10):** Exit by rolling doubles, paying `₹500` bail, or spending a **Jail Pass** card.
   - **Go to Jail (#30):** Moves you straight to Jail without collecting Payday.
-  - **Casino (#20):** Interactive RNG mini-game—pick **1–3 lucky numbers (1–6)**, place a bet, and roll 1 die. Payout scales with risk (`1 pick: 5×`, `2 picks: 2.5×`, `3 picks: 1.5×`). Taxes and missed Casino bets can optionally pool into a jackpot pot.
+  - **Casino (#20):** Interactive RNG mini-game—pick **1–3 lucky numbers (1–6)**, place a bet, and roll 1 die. Payout scales with risk (`1 pick: 5×`, `2 picks: 2.5×`, `3 picks: 1.5×`).
   - **Taxman Raid (-₹2,000) & Bling Tax (-₹1,000):** Fixed penalties (optionally feeding the Casino jackpot).
-- **Context-Aware Event Cards:** **Market News** and **SMS Alert!** popups dynamically rewrite their perspective per observer—the active player sees `"You received..."` while other players see `"<Player> received... you paid ₹500 for your share"`.
-- **Live Auctions:** Passing on an unowned property starts a timed simultaneous auction (default `15s`, customizable **`10–30s`**) with a configurable starting bid floor (`10%–100%` of list price).
-- **Mortgages & Foreclosure:** Mortgage unbuilt deeds for instant cash; redeem at `+10%` interest. Mortgaged deeds carry a countdown (**default `8` owner turns**, customizable `4–16`). If not unmortgaged before the countdown hits zero, the property **reverts to the bank** for anyone to purchase again.
-- **Debt Settlement & Bankruptcy:** When unable to cover a payment, a dedicated **Debt Settlement** modal guides you through selling upgrades or mortgaging deeds with inline countdown warnings. Declaring bankruptcy transfers remaining cash to the creditor and **returns ALL properties back to the bank** (unowned, unbuilt, unmortgaged) so other players can buy them immediately upon landing.
-- **Fair Trading & Value Gap Cap:** Trades support cash + unbuilt deeds + Jail Pass cards with a live fairness comparator. A customizable **Max Trade Gap** (default **`₹5,000`**, adjustable `₹0–₹25,000`) **blocks both sides symmetrically** if `|offerTotal - requestTotal|` exceeds the limit.
-- **Disconnection Recovery & Majority Voting (P2P):**
-  - When a peer disconnects in a live match, the host can propose either **Skip Turns** or **Hard Bot Proxy**.
-  - **Human-only voters** decide by majority; while voting is open or tied, disconnected players' turns are safely skipped.
-  - When activated, the proxy always runs at **Hard** bot difficulty for fairness, and automatically hands control back the instant the player reconnects.
+- **Live Auctions:**
+  - **Online (P2P & Cloud):** Timed simultaneous auction (`10–30s`, default `15s`) with bidder status chips (`Leading` / `Passed`) and configurable starting bid floor (`10%–100%`).
+  - **Local & Bots:** **Turn-based round-robin auction** with no racing timer—cycles smoothly through eligible human bidders while bots bid/pass automatically.
+- **Meme Soundboard:** Trigger sound clips with cooldown protection, customize match-wide event sound slots (heavy/light rent, penalty, bankruptcy), and toggle penalty audio anytime.
+- **Mortgages & Foreclosure:** Mortgage unbuilt deeds for instant cash; redeem at `+10%` interest. Mortgaged deeds revert to the bank if not redeemed within the countdown (**default `8` owner turns**, customizable `4–16`).
+- **Debt Settlement & Bankruptcy:** Dedicated **Debt Settlement** modal guides you through selling upgrades or mortgaging deeds. Declaring bankruptcy transfers remaining cash to the creditor and returns all properties unowned to the bank.
+- **Fair Trading & Value Gap Cap:** Customizable **Max Trade Gap** (default **`₹5,000`**, adjustable `₹0–₹25,000`) blocks trades if `|offerTotal - requestTotal|` exceeds the limit.
+- **Disconnection Recovery & Majority Voting (Online):** When a peer disconnects, the host can propose **Skip Turns** or **Hard Bot Proxy**, decided by majority vote of connected human players.
 
 ### House Rules Presets
 
@@ -88,53 +108,13 @@ A serverless, peer-to-peer 3D property-trading board game for **2 to 8 players**
 | --- | --- | --- |
 | **UI Framework** | React `19.0.1` + TypeScript `7.0.2` | Component architecture, strict typing, hooks |
 | **Build Tool** | Vite `8.3.0` (`base: './'`) | Fast dev server, static relative-path bundle for any host |
-| **Styling** | Tailwind CSS `4.3.3` (`@tailwindcss/vite`) | Utility-first dark HUD styling & crisp modal hierarchy |
-| **3D Engine** | Three.js `0.188.0` (vanilla) | Custom procedural board, canvas texture atlas, tumbling dice, sculpted player tokens, 3D upgrade towers, dynamic camera presets |
+| **Styling** | Tailwind CSS `4.3.3` (`@tailwindcss/vite`) | Utility-first dark HUD styling & smooth entrance animations |
+| **3D Engine** | Three.js `0.188.0` (vanilla) | Procedural board, texture atlas, tumbling dice, hybrid avatar tokens, 3D upgrade towers, smart Auto-Cam |
 | **Icons** | `lucide-react` `0.546.0` | Consistent vector UI iconography |
-| **P2P Networking** | `trystero` `0.27.0` | Serverless WebRTC data channels & peer discovery |
+| **Networking** | Cloudflare Workers + Durable Objects & `trystero` `0.27.0` | Authoritative Cloud WebSockets + serverless WebRTC P2P |
 | **Fair RNG** | Web Crypto API (`crypto.subtle`) | Browser-native SHA-256 Commit-Reveal dice rolls |
-| **Assets** | **41** locally bundled SVG brand logos (`src/assets/logos/`) | Zero external image requests; works fully offline |
-| **Tests** | Node built-in `node:test` + `tsx` | 27 deterministic unit tests for rules, economy, P2P lobby merging, trading, foreclosure & voting |
-
----
-
-## Architecture: Platform-Independent Serverless Multiplayer
-
-VibePoly 3D is intentionally engineered to run identically from **any static host** (GitHub Pages, Netlify, Cloudflare Pages, local `file://`/preview servers, or any modern browser on Windows/macOS/Linux/ChromeOS/tablets) without relying on a custom backend:
-
-1. **Zero-Server WebRTC Full Mesh (`trystero`):**
-   - Peers connect directly browser-to-browser using WebRTC data channels organized around three typed channels: `vp_action` (game actions), `vp_roll` (commit-reveal packets), and `vp_sync` (state snapshots).
-   - No proprietary server, region lock, or database credentials exist—deploying the app is just serving static HTML/JS/CSS.
-2. **Hash-Based Room Invites (`#room=<slug>`):**
-   - Encoding rooms in the URL **hash** rather than a server route works on every static host (including GitHub Pages subpaths) with zero server rewrite rules.
-   - `vite.config.ts` sets `base: './'` so all bundled scripts and 41 SVG logos resolve cleanly regardless of mount path.
-3. **Pure Deterministic State Reducer (`src/game/reducer.ts`):**
-   - All game rules live in pure TypeScript functions decoupled from React and Three.js. Every peer applies identical ordered actions (`GameAction`) against the same state shape (`GameState`), making replay, testing, and cross-browser sync predictable.
-4. **Conflict-Free Lobby Merging & Majority-Version Sync:**
-   - Equal-version solo lobbies created simultaneously merge deterministically via `mergeLobbyStates`, auto-resolving duplicate names, colors, or 3D tokens while preserving a single host.
-   - During active play, late joiners or reconnecting peers request snapshots from connected peers and adopt the majority/highest `stateVersion` automatically.
-5. **Anti-Cheat SHA-256 Commit-Reveal Dice (`src/game/rng.ts`):**
-   - Relies strictly on the W3C standard `crypto.subtle` API—available across all modern desktop and mobile browsers—so no peer can rig dice outcomes or depend on a central RNG server.
-6. **Hardware-Agnostic Rendering & Offline Persistence:**
-   - `VibePolyStage` detects software/low-end WebGL renderers and scales DPR, anisotropy, and shadows automatically (`Auto` / `Eco` / `Balanced` / `High`), with a one-click **2D board fallback** and automatic WebGL context-loss recovery.
-   - Active P2P sessions (`roomId`, `playerId`, timestamp) are saved in `localStorage`, and `probeRoomLive()` silently pings the room on return so reconnection works even if a user lost their invite link.
-
-> **Network Caveat:** P2P multiplayer relies on public WebRTC signaling relays via `trystero`. Strict corporate or school firewalls/NATs may block peer-to-peer WebRTC connections; **Local Pass-and-Play and AI bot matches work 100% offline**.
-
----
-
-## Mobile Layout (Work in Progress)
-
-Small portrait phone screens (`< 768px`) are **still a work in progress**. Currently:
-- Side drawers (`Assets` and `Players & Activity`) can overlap on narrow portrait viewports if left open from desktop width.
-- Fixed landscape camera distances crop the left/right edges of the 3D board on tall portrait phones.
-- The bottom dock overflows horizontally past `Follow`, hiding utility toggles without scrolling.
-
-<p align="center">
-  <img src="docs/screenshots/mobile-wip.png" alt="Current mobile portrait layout (WIP)" width="260" />
-</p>
-
-Desktop and landscape tablet layouts are unaffected. Read the full, phased upgrade roadmap in **[docs/mobile-layout-plan.md](docs/mobile-layout-plan.md)**.
+| **Assets** | **41** locally bundled SVG brand logos + SVG favicon | Zero external image requests; works fully offline |
+| **Tests** | Node built-in `node:test` + `tsx` | Deterministic unit tests for rules, economy, P2P lobby merging, trading, foreclosure & voting |
 
 ---
 
@@ -164,10 +144,16 @@ npx --yes tsx --test src/game/rules.test.ts
 
 ---
 
-## Deploying to GitHub Pages
+## Deployment
 
-This repository is preconfigured for zero-config GitHub Pages deployment via `.github/workflows/deploy.yml` and relative asset paths (`base: './'`):
-
+### Frontend (GitHub Pages)
+Preconfigured via `.github/workflows/deploy.yml` with relative paths (`base: './'`):
 1. Push your code to the `main` branch.
 2. Open **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
-3. The workflow builds `dist/`, adds `.nojekyll`, and publishes to `https://<your-username>.github.io/<repo-name>/`.
+3. The workflow builds `dist/`, adds `.nojekyll`, and publishes automatically.
+
+### Cloud Hosted Backend (Cloudflare Worker)
+Whenever `src/game/reducer.ts` or `worker/` changes, redeploy the Worker:
+```bash
+cd worker && npx wrangler deploy
+```
