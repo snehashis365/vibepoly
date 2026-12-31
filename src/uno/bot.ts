@@ -48,7 +48,7 @@ export function decideUnoBotAction(state: UnoState, now: number): UnoAction | nu
   ) {
     const topDiscard = state.discardPile[state.discardPile.length - 1] ?? null;
     const hasPlayable = ap.hand.some((c) =>
-      canPlayCard(c, topDiscard, state.activeColor, state.pendingDraw, state.pendingDrawSource, state.rules)
+      canPlayCard(c, topDiscard, state.activeColor, state.pendingDraw, state.pendingDrawSource, state.rules, ap.hand.length)
     );
     if (hasPlayable && Math.random() < 0.82) {
       return { type: 'SAY_UNO', playerId: ap.id, now };
@@ -72,7 +72,7 @@ export function decideUnoBotAction(state: UnoState, now: number): UnoAction | nu
 
   const topDiscard = state.discardPile[state.discardPile.length - 1] ?? null;
   const playable = ap.hand.filter((c) =>
-    canPlayCard(c, topDiscard, state.activeColor, state.pendingDraw, state.pendingDrawSource, state.rules)
+    canPlayCard(c, topDiscard, state.activeColor, state.pendingDraw, state.pendingDrawSource, state.rules, ap.hand.length)
   );
 
   // Wild +4 challenge decision

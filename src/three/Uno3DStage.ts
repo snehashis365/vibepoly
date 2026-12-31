@@ -48,6 +48,7 @@ interface HandCardMesh {
 interface FlyingCardAnim {
   obj: THREE.Object3D;
   start: THREE.Vector3;
+  mid?: THREE.Vector3; // optional landing spot before sliding to end!
   end: THREE.Vector3;
   startRot: THREE.Euler;
   endRot: THREE.Euler;
@@ -55,7 +56,14 @@ interface FlyingCardAnim {
   elapsed: number;
   delay: number;
   duration: number;
+  slideFraction?: number; // portion of duration spent sliding flat on table after landing
   spinY: number;
+}
+
+interface SeatShakeAnim {
+  playerId: string;
+  elapsed: number;
+  duration: number;
 }
 
 interface ShockwaveAnim {
@@ -127,10 +135,10 @@ export class Uno3DStage {
   private haloMat: THREE.MeshBasicMaterial;
 
   private drawPileGroup = new THREE.Group();
-  private drawCountSprite: THREE.Sprite;
   private drawHitMesh: THREE.Mesh;
   private discardPileGroup = new THREE.Group();
   private opponentsGroup = new THREE.Group();
+  private opponentSeats = new Map<string, THREE.Group>();
   private handGroup = new THREE.Group();
   private fxGroup = new THREE.Group();
   private glowRingMat: THREE.MeshBasicMaterial;
@@ -174,6 +182,7 @@ export class Uno3DStage {
   private flyingCards: FlyingCardAnim[] = [];
   private shockwaves: ShockwaveAnim[] = [];
   private popSprites: PopSpriteAnim[] = [];
+  private seatShakes: SeatShakeAnim[] = [];
   private stepTimer = 0;
   private stepDuration = 0;
   private discardImpactBounce = 0;
@@ -333,20 +342,17 @@ export class Uno3DStage {
     this.arrowRingMesh.position.set(0, 0.025, -0.1);
     this.scene.add(this.arrowRingMesh);
 
-    // Draw pile & clean base count badge
+    // Re-render opponent nameplates cleanly once any VibePoly avatar image finishes decoding
+    this.textures.setAvatarLoadCallback(() => {
+      if (this.displayedView && !this.disposed) {
+        const activeId = this.displayedView.turnOrder[this.displayedView.activePlayerIndex] ?? null;
+        this.rebuildOpponents(this.displayedView, this.viewerId, activeId);
+      }
+    });
+
+    // Draw pile (no numeric counter — height naturally signals remaining reserve cards!)
     this.drawPileGroup.position.copy(DRAW_PILE_POS);
     this.scene.add(this.drawPileGroup);
-
-    const badgeMat = new THREE.SpriteMaterial({
-      map: this.textures.getDrawCountBadge(0),
-      transparent: true,
-      depthTest: false,
-      toneMapped: false,
-    });
-    this.drawCountSprite = new THREE.Sprite(badgeMat);
-    this.drawCountSprite.scale.set(0.76, 0.38, 1);
-    this.drawCountSprite.position.set(DRAW_PILE_POS.x, 0.28, DRAW_PILE_POS.z + 1.05);
-    this.scene.add(this.drawCountSprite);
 
     const hitGeo = new THREE.BoxGeometry(CARD_W + 0.35, 0.9, CARD_H + 0.35);
     this.drawHitMesh = new THREE.Mesh(hitGeo, new THREE.MeshBasicMaterial({ visible: false }));
@@ -551,6 +557,15 @@ export class Uno3DStage {
       step.onStart?.();
       this.adjustCameraForPlayerCount(step.view.players.length);
       this.applyViewNow(step.view, viewerId);
+      if (step.events.some((e) => e.kind === 'start')) {
+        this.activeStep = step;
+        const dealTotal = this.spawnOpeningDeal(step.view, 1.0);
+        this.isMyTurn = false;
+        this.canDrawNow = false;
+        this.stepTimer = 0;
+        this.stepDuration = dealTotal;
+        return;
+      }
       if (step.view.phase === 'playing') {
         this.spawnShockwave(new THREE.Vector3(0, 0.05, -0.1), UNO_3D_COLOR_HEX[step.view.activeColor], 3.4, 0.6);
       }
@@ -674,6 +689,156 @@ export class Uno3DStage {
     });
   }
 
+  private spawnTossedCard(
+    card: UnoCard | null,
+    faceUp: boolean,
+    start: THREE.Vector3,
+    landSpot: THREE.Vector3,
+    finalEnd: THREE.Vector3,
+    delay: number,
+    duration: number,
+    arcHeight: number,
+    spinY = 0
+  ): void {
+    const { group } = this.createRoundedCard(card, faceUp);
+    group.position.copy(start);
+    group.scale.set(0.86, 0.86, 0.86);
+    group.visible = delay <= 0;
+    this.fxGroup.add(group);
+    this.flyingCards.push({
+      obj: group,
+      start,
+      mid: landSpot,
+      end: finalEnd,
+      startRot: new THREE.Euler(faceUp ? Math.PI * 0.26 : 0, (Math.random() - 0.5) * 0.5, 0),
+      endRot: new THREE.Euler(0, spinY, 0),
+      arcHeight,
+      elapsed: 0,
+      delay,
+      duration,
+      slideFraction: 0.32,
+      spinY,
+    });
+  }
+
+  /** Plays a crisp riffle shuffle animation at the draw pile position. */
+  private spawnShuffleAnimation(baseDelay: number, speedMult: number): number {
+    const left = DRAW_PILE_POS.clone().add(new THREE.Vector3(-0.78, 0.24, 0));
+    const right = DRAW_PILE_POS.clone().add(new THREE.Vector3(0.78, 0.24, 0));
+    const center = DRAW_PILE_POS.clone().add(new THREE.Vector3(0, 0.34, 0));
+    const cardCount = 8;
+    const stagger = 0.055 / speedMult;
+    const dur = 0.28 / speedMult;
+    for (let i = 0; i < cardCount; i++) {
+      const from = i % 2 === 0 ? left : right;
+      this.spawnFlyingCard(
+        null,
+        false,
+        from.clone().add(new THREE.Vector3(0, (i % 4) * 0.03, 0)),
+        center.clone().add(new THREE.Vector3(0, i * 0.015, 0)),
+        baseDelay + i * stagger,
+        dur,
+        0.55,
+        (i % 2 === 0 ? -1 : 1) * 0.16
+      );
+    }
+    this.spawnPopSprite(
+      new THREE.Vector3(DRAW_PILE_POS.x, 0.3, DRAW_PILE_POS.z),
+      this.textures.getVfxBadge('SHUFFLE!', '#f59e0b', '#111318', '#fff7d6'),
+      1.5,
+      0.72 / speedMult
+    );
+    return baseDelay + (cardCount - 1) * stagger + dur;
+  }
+
+  /** Plays a sweeping round-robin deal to every seat + starter flip! */
+  private spawnOpeningDeal(view: UnoClientView, speedMult: number): number {
+    const shuffleEnd = this.spawnShuffleAnimation(0, speedMult);
+    const dealStart = shuffleEnd + 0.08 / speedMult;
+    const seats = view.turnOrder.length > 0 ? view.turnOrder : view.players.map((p) => p.id);
+    const roundsToShow = Math.max(2, Math.min(4, Math.floor(18 / Math.max(2, seats.length))));
+    const stagger = 0.05 / speedMult;
+    const flyDur = 0.28 / speedMult;
+    let idx = 0;
+    for (let r = 0; r < roundsToShow; r++) {
+      for (const pid of seats) {
+        const dest = this.getActorWorldOrigin(pid);
+        this.spawnFlyingCard(
+          null,
+          false,
+          new THREE.Vector3(DRAW_PILE_POS.x, 0.36, DRAW_PILE_POS.z),
+          dest,
+          dealStart + idx * stagger,
+          flyDur,
+          0.95,
+          (Math.random() - 0.5) * 0.28
+        );
+        idx++;
+      }
+    }
+    const dealEnd = dealStart + Math.max(0, idx - 1) * stagger + flyDur;
+    if (view.topDiscard) {
+      this.spawnTossedCard(
+        view.topDiscard,
+        true,
+        new THREE.Vector3(DRAW_PILE_POS.x, 0.4, DRAW_PILE_POS.z),
+        new THREE.Vector3(0.42, 0.22, -0.05),
+        new THREE.Vector3(DISCARD_PILE_POS.x, 0.14, DISCARD_PILE_POS.z),
+        dealEnd + 0.04 / speedMult,
+        0.42 / speedMult,
+        1.15,
+        (Math.random() - 0.5) * 0.25
+      );
+      this.spawnShockwave(
+        DISCARD_PILE_POS,
+        UNO_3D_COLOR_HEX[view.activeColor],
+        3.6,
+        0.55 / speedMult,
+        dealEnd + 0.32 / speedMult
+      );
+      return dealEnd + 0.46 / speedMult;
+    }
+    return dealEnd + 0.1;
+  }
+
+  /** Plays a prism 4-color burst for Wild / Wild +4 cards. */
+  private spawnWildPrismBurst(delay: number, speedMult: number): void {
+    const colors = [
+      UNO_3D_COLOR_HEX.red,
+      UNO_3D_COLOR_HEX.yellow,
+      UNO_3D_COLOR_HEX.green,
+      UNO_3D_COLOR_HEX.blue,
+    ];
+    colors.forEach((hex, idx) => {
+      this.spawnShockwave(
+        DISCARD_PILE_POS,
+        hex,
+        3.2 + idx * 0.65,
+        0.56 / speedMult,
+        delay + idx * (0.055 / speedMult)
+      );
+    });
+  }
+
+  private spawnReshuffleRibbon(speedMult: number): number {
+    const count = 6;
+    const stagger = 0.05 / speedMult;
+    const flyDur = 0.32 / speedMult;
+    for (let i = 0; i < count; i++) {
+      this.spawnFlyingCard(
+        null,
+        false,
+        DISCARD_PILE_POS.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.2, 0.12, (Math.random() - 0.5) * 0.2)),
+        DRAW_PILE_POS.clone().add(new THREE.Vector3(0, 0.22 + i * 0.02, 0)),
+        i * stagger,
+        flyDur,
+        1.05,
+        Math.PI * (i % 2 === 0 ? 0.5 : -0.5)
+      );
+    }
+    return this.spawnShuffleAnimation((count - 1) * stagger + flyDur * 0.7, speedMult);
+  }
+
   private startNextQueuedStep(): void {
     const step = this.animQueue.shift();
     if (!step || !this.displayedView) {
@@ -686,28 +851,60 @@ export class Uno3DStage {
 
     const prev = this.displayedView;
     const next = step.view;
-    const speedMult = this.animQueue.length >= 2 ? 1.45 : 1.0;
+    const speedMult = this.animQueue.length >= 2 ? 1.5 : 1.0;
 
     let maxDur = 0.18;
     const topChanged =
       next.topDiscard?.id && next.topDiscard.id !== prev.topDiscard?.id;
 
+    // Opening round: full shuffle + round-robin deal + starter flip!
+    if (step.events.some((e) => e.kind === 'start')) {
+      this.applyViewNow(next, this.viewerId);
+      const dealTotal = this.spawnOpeningDeal(next, speedMult);
+      this.setTargetActiveColor(UNO_3D_COLOR_HEX[next.activeColor]);
+      this.isMyTurn = false;
+      this.canDrawNow = false;
+      this.stepTimer = 0;
+      this.stepDuration = dealTotal;
+      return;
+    }
+
     if (next.direction !== prev.direction) {
       this.currentDirection = next.direction;
       this.arrowRingMat.map = this.textures.getDirectionArrowTexture(next.direction);
       this.arrowRingMat.needsUpdate = true;
-      this.arrowSpinBoost = 6.5;
+      this.arrowSpinBoost = 8.2;
       this.spawnShockwave(
         new THREE.Vector3(0, 0.05, -0.1),
         UNO_3D_COLOR_HEX[next.activeColor],
-        4.8,
-        0.62 / speedMult
+        5.2,
+        0.65 / speedMult
       );
-      maxDur = Math.max(maxDur, 0.65 / speedMult);
+      this.spawnShockwave(
+        new THREE.Vector3(0, 0.06, -0.1),
+        '#ffffff',
+        3.6,
+        0.48 / speedMult,
+        0.08 / speedMult
+      );
+      this.spawnPopSprite(
+        new THREE.Vector3(0, 0.4, -0.1),
+        this.textures.getVfxBadge('REVERSE!', UNO_3D_COLOR_HEX[next.activeColor]),
+        1.75,
+        0.78 / speedMult
+      );
+      maxDur = Math.max(maxDur, 0.78 / speedMult);
     }
 
-    // Track whether a card was played in this step so auto-penalty draws stagger AFTER landing!
     let playCardLandsAt = 0;
+    let reshuffleEndAt = 0;
+
+    for (const ev of step.events) {
+      if (ev.kind === 'reshuffle') {
+        reshuffleEndAt = this.spawnReshuffleRibbon(speedMult);
+        maxDur = Math.max(maxDur, reshuffleEndAt + 0.12 / speedMult);
+      }
+    }
 
     for (const ev of step.events) {
       if (
@@ -722,58 +919,103 @@ export class Uno3DStage {
         next.topDiscard
       ) {
         const origin = this.getActorWorldOrigin(ev.actorId);
-        const dest = new THREE.Vector3(
-          DISCARD_PILE_POS.x,
-          0.16 + Math.min(6, next.recentDiscards.length) * (CARD_D + 0.008),
-          DISCARD_PILE_POS.z
+        // Toss card slightly short of center along the throw vector, then slide smoothly to stack!
+        const dir = new THREE.Vector3().subVectors(DISCARD_PILE_POS, origin);
+        dir.y = 0;
+        const dist = Math.max(0.1, dir.length());
+        dir.normalize();
+        const landOffset = Math.min(1.15, dist * 0.28);
+        const landSpot = new THREE.Vector3(
+          DISCARD_PILE_POS.x - dir.x * landOffset + (Math.random() - 0.5) * 0.22,
+          0.08,
+          DISCARD_PILE_POS.z - dir.z * landOffset + (Math.random() - 0.5) * 0.22
         );
-        const flyDur = 0.38 / speedMult;
-        this.spawnFlyingCard(
+        const dest = new THREE.Vector3(
+          DISCARD_PILE_POS.x + (Math.random() - 0.5) * 0.14,
+          0.12 + Math.min(8, next.recentDiscards.length) * (CARD_D + 0.006),
+          DISCARD_PILE_POS.z + (Math.random() - 0.5) * 0.14
+        );
+        const flyDur = 0.5 / speedMult;
+        this.spawnTossedCard(
           next.topDiscard,
           true,
           origin,
+          landSpot,
           dest,
           0,
           flyDur,
-          1.65,
-          (Math.random() - 0.5) * 0.3
+          1.35,
+          (Math.random() - 0.5) * 0.65
         );
-        playCardLandsAt = flyDur;
-        maxDur = Math.max(maxDur, flyDur + 0.14 / speedMult);
+        playCardLandsAt = flyDur * 0.86;
+        maxDur = Math.max(maxDur, flyDur + 0.16 / speedMult);
 
-        if (ev.kind === 'wild' || ev.kind === 'wild4') {
-          this.spawnShockwave(DISCARD_PILE_POS, UNO_3D_COLOR_HEX[next.activeColor], 4.6, 0.58 / speedMult, flyDur * 0.85);
-          this.cameraShake = 0.1;
+        if (ev.kind === 'wild') {
+          this.spawnWildPrismBurst(playCardLandsAt * 0.85, speedMult);
+          this.spawnPopSprite(
+            new THREE.Vector3(DISCARD_PILE_POS.x, 0.4, DISCARD_PILE_POS.z),
+            this.textures.getVfxBadge(next.activeColor.toUpperCase(), UNO_3D_COLOR_HEX[next.activeColor]),
+            1.65,
+            0.78 / speedMult
+          );
+          this.cameraShake = 0.11;
+        } else if (ev.kind === 'wild4') {
+          this.spawnWildPrismBurst(playCardLandsAt * 0.85, speedMult);
+          this.spawnPopSprite(
+            new THREE.Vector3(DISCARD_PILE_POS.x, 0.45, DISCARD_PILE_POS.z),
+            this.textures.getVfxBadge(`+${ev.amount ?? 4}!`, '#111318', '#ffd200', '#ff3b45'),
+            2.05,
+            0.85 / speedMult
+          );
+          this.cameraShake = 0.16;
         } else if (ev.kind === 'draw2' || ev.kind === 'stack') {
-          this.spawnShockwave(DISCARD_PILE_POS, UNO_3D_COLOR_HEX[next.activeColor], 3.4, 0.45 / speedMult, flyDur * 0.85);
-          this.cameraShake = 0.08;
+          this.spawnShockwave(DISCARD_PILE_POS, UNO_3D_COLOR_HEX[next.activeColor], 3.8, 0.5 / speedMult, playCardLandsAt * 0.85);
+          this.spawnShockwave(DISCARD_PILE_POS, '#ffffff', 2.4, 0.38 / speedMult, playCardLandsAt * 0.95);
+          this.spawnPopSprite(
+            new THREE.Vector3(DISCARD_PILE_POS.x, 0.42, DISCARD_PILE_POS.z),
+            this.textures.getVfxBadge(`+${ev.amount ?? 2}!`, '#e81123', '#ffffff', '#ffd200'),
+            1.8,
+            0.76 / speedMult
+          );
+          this.cameraShake = 0.12;
+        } else if (next.activeColor !== prev.activeColor) {
+          this.spawnShockwave(
+            new THREE.Vector3(0, 0.05, -0.1),
+            UNO_3D_COLOR_HEX[next.activeColor],
+            4.2,
+            0.52 / speedMult,
+            playCardLandsAt * 0.85
+          );
         }
 
         if (ev.kind === 'skip' && ev.targetId) {
           const skipPos = this.getActorWorldOrigin(ev.targetId);
-          this.spawnPopSprite(skipPos, this.textures.getSkipBurstTexture(), 1.45, 0.68 / speedMult);
-          maxDur = Math.max(maxDur, 0.7 / speedMult);
+          this.spawnPopSprite(skipPos, this.textures.getSkipBurstTexture(), 1.6, 0.76 / speedMult);
+          this.spawnShockwave(new THREE.Vector3(skipPos.x, 0.08, skipPos.z), '#ff2d38', 2.0, 0.52 / speedMult);
+          this.seatShakes.push({ playerId: ev.targetId, elapsed: 0, duration: 0.42 / speedMult });
+          maxDur = Math.max(maxDur, 0.78 / speedMult);
         }
       }
 
       if (
         ev.kind === 'draw' ||
         ev.kind === 'catch' ||
+        ev.kind === 'power_penalty' ||
         ev.kind === 'challenge_win' ||
         ev.kind === 'challenge_fail'
       ) {
         const recipientId =
-          ev.kind === 'draw'
+          ev.kind === 'draw' || ev.kind === 'power_penalty' || ev.kind === 'challenge_fail'
             ? ev.actorId
-            : ev.kind === 'challenge_fail'
-              ? ev.actorId
-              : ev.targetId;
+            : ev.targetId;
         const dest = this.getActorWorldOrigin(recipientId);
         const drawCount = Math.min(8, Math.max(1, ev.amount ?? 1));
         const stagger = 0.085 / speedMult;
         const flyDur = 0.34 / speedMult;
-        // Wait until the played +2/+4 lands before blasting out penalty cards!
-        const baseDelay = playCardLandsAt > 0 ? playCardLandsAt + 0.08 / speedMult : 0;
+        const baseDelay = Math.max(
+          reshuffleEndAt > 0 ? reshuffleEndAt + 0.06 / speedMult : 0,
+          playCardLandsAt > 0 ? playCardLandsAt + 0.1 / speedMult : 0
+        );
         for (let i = 0; i < drawCount; i++) {
           this.spawnFlyingCard(
             null,
@@ -786,37 +1028,41 @@ export class Uno3DStage {
             (Math.random() - 0.5) * 0.25
           );
         }
+        if (ev.kind === 'catch' && recipientId) {
+          this.spawnPopSprite(dest, this.textures.getVfxBadge('CAUGHT!', '#e81123'), 1.7, 0.78 / speedMult);
+          this.seatShakes.push({ playerId: recipientId, elapsed: 0, duration: 0.4 / speedMult });
+        } else if (ev.kind === 'power_penalty' && recipientId) {
+          this.spawnPopSprite(dest, this.textures.getVfxBadge('NO POWER! +2', '#f59e0b', '#111318'), 1.85, 0.82 / speedMult);
+          this.seatShakes.push({ playerId: recipientId, elapsed: 0, duration: 0.4 / speedMult });
+        }
         maxDur = Math.max(
           maxDur,
-          baseDelay + (drawCount - 1) * stagger + flyDur + 0.12 / speedMult
+          baseDelay + (drawCount - 1) * stagger + flyDur + 0.14 / speedMult
         );
         if (drawCount >= 2) {
-          this.cameraShake = Math.max(this.cameraShake, 0.075);
+          this.cameraShake = Math.max(this.cameraShake, 0.08);
         }
       }
 
       if (ev.kind === 'uno') {
         const pos = this.getActorWorldOrigin(ev.actorId);
-        this.spawnShockwave(new THREE.Vector3(pos.x, 0.08, pos.z), '#ffd200', 2.2, 0.58 / speedMult);
-        maxDur = Math.max(maxDur, 0.42 / speedMult);
-      }
-
-      if (ev.kind === 'start') {
-        this.spawnShockwave(new THREE.Vector3(0, 0.05, -0.1), UNO_3D_COLOR_HEX[next.activeColor], 5.2, 0.62 / speedMult);
-        maxDur = Math.max(maxDur, 0.52 / speedMult);
+        this.spawnShockwave(new THREE.Vector3(pos.x, 0.08, pos.z), '#ffd200', 2.4, 0.62 / speedMult);
+        this.spawnPopSprite(pos, this.textures.getVfxBadge('UNO!', '#ffd200', '#111318', '#e81123'), 1.9, 0.82 / speedMult);
+        maxDur = Math.max(maxDur, 0.56 / speedMult);
       }
     }
 
     if (topChanged && step.events.length === 0 && next.topDiscard) {
-      const flyDur = 0.36 / speedMult;
-      this.spawnFlyingCard(
+      const flyDur = 0.42 / speedMult;
+      this.spawnTossedCard(
         next.topDiscard,
         true,
         new THREE.Vector3(0, 1.35, -3.5),
+        new THREE.Vector3(0.55, 0.08, -0.8),
         DISCARD_PILE_POS.clone().setY(0.18),
         0,
         flyDur,
-        1.5,
+        1.25,
         0
       );
       maxDur = Math.max(maxDur, flyDur + 0.1);
@@ -873,23 +1119,24 @@ export class Uno3DStage {
       group.rotation.y = Math.sin(i * 1.1) * 0.02;
       this.drawPileGroup.add(group);
     }
-    this.drawCountSprite.material.map = this.textures.getDrawCountBadge(drawCount);
-    this.drawCountSprite.material.needsUpdate = true;
   }
 
   private rebuildDiscardPile(discards: UnoCard[]): void {
     this.clearGroup(this.discardPileGroup);
-    const shown = discards.slice(-6);
+    // Smart auto-tidy: keep only top 4 cards loosely angled; buried cards square neatly into a tight stack!
+    const shown = discards.slice(-8);
     shown.forEach((card, idx) => {
       let h = 0;
       for (let i = 0; i < card.id.length; i++) h = (h * 31 + card.id.charCodeAt(i)) | 0;
-      const yaw = ((h % 100) / 100 - 0.5) * 0.34;
-      const ox = (((h >> 4) % 100) / 100 - 0.5) * 0.1;
-      const oz = (((h >> 8) % 100) / 100 - 0.5) * 0.1;
+      const distFromTop = shown.length - 1 - idx;
+      const messyFactor = distFromTop < 3 ? 1 : 0.18;
+      const yaw = ((h % 100) / 100 - 0.5) * 0.42 * messyFactor;
+      const ox = (((h >> 4) % 100) / 100 - 0.5) * 0.14 * messyFactor;
+      const oz = (((h >> 8) % 100) / 100 - 0.5) * 0.14 * messyFactor;
 
       const { group } = this.createRoundedCard(card, true);
-      group.position.set(ox, idx * (CARD_D + 0.008), oz);
-      group.rotation.y = idx === shown.length - 1 ? yaw * 0.4 : yaw;
+      group.position.set(ox, idx * (CARD_D + 0.006), oz);
+      group.rotation.y = yaw;
       this.discardPileGroup.add(group);
     });
   }
@@ -901,6 +1148,7 @@ export class Uno3DStage {
   ): void {
     this.clearGroup(this.opponentsGroup);
     this.seatPositions.clear();
+    this.opponentSeats.clear();
 
     const order = view.turnOrder.length > 0 ? view.turnOrder : view.players.map((p) => p.id);
     const myIdx = order.indexOf(viewerId);
@@ -1004,7 +1252,8 @@ export class Uno3DStage {
         isActive,
         unoState,
         scoreText,
-        opp.isBot
+        opp.isBot,
+        opp.avatarDataUrl
       );
       const spriteMat = new THREE.SpriteMaterial({
         map: plateTex,
@@ -1018,6 +1267,7 @@ export class Uno3DStage {
       sprite.position.set(0, plateYBase + staggerY, 0.06);
       seat.add(sprite);
 
+      this.opponentSeats.set(opp.id, seat);
       this.opponentsGroup.add(seat);
     });
   }
@@ -1046,7 +1296,8 @@ export class Uno3DStage {
           view.activeColor,
           view.pendingDraw,
           view.pendingDrawSource,
-          view.rules
+          view.rules,
+          n
         );
       const selected = card.id === selectedWildCardId;
 
@@ -1200,20 +1451,56 @@ export class Uno3DStage {
       }
       fc.elapsed += dt;
       const rawT = Math.min(1, fc.elapsed / fc.duration);
-      const t = easeInOutQuad(rawT);
 
-      fc.obj.position.lerpVectors(fc.start, fc.end, t);
-      fc.obj.position.y += Math.sin(rawT * Math.PI) * fc.arcHeight;
-
-      fc.obj.rotation.x = THREE.MathUtils.lerp(fc.startRot.x, fc.endRot.x, easeOutCubic(rawT));
-      fc.obj.rotation.y =
-        THREE.MathUtils.lerp(fc.startRot.y, fc.endRot.y, t) + fc.spinY * Math.sin(rawT * Math.PI);
-      fc.obj.rotation.z = THREE.MathUtils.lerp(fc.startRot.z, fc.endRot.z, t);
+      if (fc.mid && fc.slideFraction && fc.slideFraction > 0) {
+        const airPortion = 1 - fc.slideFraction;
+        if (rawT < airPortion) {
+          const at = rawT / airPortion;
+          const et = easeInOutQuad(at);
+          fc.obj.position.lerpVectors(fc.start, fc.mid, et);
+          fc.obj.position.y += Math.sin(at * Math.PI) * fc.arcHeight;
+          fc.obj.rotation.x = THREE.MathUtils.lerp(fc.startRot.x, 0, easeOutCubic(at));
+          fc.obj.rotation.y =
+            THREE.MathUtils.lerp(fc.startRot.y, fc.endRot.y + 0.3, et) +
+            fc.spinY * Math.sin(at * Math.PI);
+          fc.obj.rotation.z = THREE.MathUtils.lerp(fc.startRot.z, 0, at);
+        } else {
+          // Friction slide along the felt surface toward final stack spot!
+          const st = easeOutCubic((rawT - airPortion) / fc.slideFraction);
+          fc.obj.position.lerpVectors(fc.mid, fc.end, st);
+          fc.obj.rotation.x = 0;
+          fc.obj.rotation.y = THREE.MathUtils.lerp(fc.endRot.y + 0.3, fc.endRot.y, st);
+          fc.obj.rotation.z = 0;
+        }
+      } else {
+        const t = easeInOutQuad(rawT);
+        fc.obj.position.lerpVectors(fc.start, fc.end, t);
+        fc.obj.position.y += Math.sin(rawT * Math.PI) * fc.arcHeight;
+        fc.obj.rotation.x = THREE.MathUtils.lerp(fc.startRot.x, fc.endRot.x, easeOutCubic(rawT));
+        fc.obj.rotation.y =
+          THREE.MathUtils.lerp(fc.startRot.y, fc.endRot.y, t) + fc.spinY * Math.sin(rawT * Math.PI);
+        fc.obj.rotation.z = THREE.MathUtils.lerp(fc.startRot.z, fc.endRot.z, t);
+      }
 
       if (rawT >= 1) {
         this.fxGroup.remove(fc.obj);
         this.disposeObjectTree(fc.obj);
         this.flyingCards.splice(i, 1);
+      }
+    }
+
+    // Recoil shake on skipped/penalized seats
+    for (let i = this.seatShakes.length - 1; i >= 0; i--) {
+      const sh = this.seatShakes[i];
+      sh.elapsed += dt;
+      const seat = this.opponentSeats.get(sh.playerId);
+      const t = Math.min(1, sh.elapsed / sh.duration);
+      if (seat) {
+        seat.rotation.z = Math.sin(t * Math.PI * 5) * (1 - t) * 0.14;
+      }
+      if (t >= 1) {
+        if (seat) seat.rotation.z = 0;
+        this.seatShakes.splice(i, 1);
       }
     }
 
@@ -1320,7 +1607,6 @@ export class Uno3DStage {
     this.haloMat.dispose();
     this.glowRingMat.dispose();
     this.arrowRingMat.dispose();
-    this.drawCountSprite.material.dispose();
     this.textures.dispose();
     this.controls.dispose();
     this.envTarget.dispose();

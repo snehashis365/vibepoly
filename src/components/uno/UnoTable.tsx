@@ -111,7 +111,8 @@ export const UnoTable: React.FC<UnoTableProps> = ({
           state.activeColor,
           state.pendingDraw,
           state.pendingDrawSource,
-          state.rules
+          state.rules,
+          state.myHand.length
         )
       ) {
         set.add(card.id);
@@ -420,7 +421,7 @@ export const UnoTable: React.FC<UnoTableProps> = ({
           >
             <div className="relative">
               <UnoCardBack size="lg" className="translate-x-1.5 translate-y-1.5 opacity-60 absolute inset-0" />
-              <UnoCardBack size="lg" count={state.drawCount} />
+              <UnoCardBack size="lg" />
             </div>
             {isMyTurn && !state.drawnCardId && state.phase === 'playing' && (
               <span className="mt-2 block text-center text-[11px] font-bold text-amber-300 tracking-wide">

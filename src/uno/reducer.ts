@@ -5,6 +5,7 @@ import {
   formatCardLabel,
   handPointValue,
   hasMatchingColorCard,
+  isPowerCard,
   isWildCard,
   sortUnoHand,
 } from './deck';
@@ -105,19 +106,37 @@ function pushEvent(
   }
 }
 
-function reshuffleIfNeeded(state: UnoState): void {
+function reshuffleIfNeeded(state: UnoState, out?: UnoLogEvent[], now?: number): void {
   if (state.drawPile.length > 0) return;
   if (state.discardPile.length <= 1) return;
   const top = state.discardPile[state.discardPile.length - 1];
   const rest = state.discardPile.slice(0, -1);
   state.drawPile = cryptoShuffle(rest);
   state.discardPile = [top];
+  if (out) {
+    pushEvent(
+      state,
+      out,
+      {
+        kind: 'reshuffle',
+        amount: state.drawPile.length,
+        message: 'Reshuffling discard pile into draw deck!',
+      },
+      now ?? Date.now()
+    );
+  }
 }
 
-function drawCardsIntoHand(state: UnoState, player: UnoPlayerServer, count: number): UnoCard[] {
+function drawCardsIntoHand(
+  state: UnoState,
+  player: UnoPlayerServer,
+  count: number,
+  out?: UnoLogEvent[],
+  now?: number
+): UnoCard[] {
   const drawn: UnoCard[] = [];
   for (let i = 0; i < count; i++) {
-    reshuffleIfNeeded(state);
+    reshuffleIfNeeded(state, out, now);
     const card = state.drawPile.pop();
     if (!card) break;
     player.hand.push(card);
@@ -481,6 +500,31 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
       const player = state.players.find((p) => p.id === action.playerId);
       if (!player) return fail('Player not found.');
       if (player.hand.length > 2) return fail('You can only call UNO with 1 or 2 cards.');
+
+      // House rule: calling UNO while holding ONLY a power card incurs a +2 penalty
+      if (
+        state.rules.disallowPowerCardFinish &&
+        player.hand.length === 1 &&
+        isPowerCard(player.hand[0])
+      ) {
+        drawCardsIntoHand(state, player, 2, newEvents, now);
+        state.unoCatchTargetId = null;
+        pushEvent(
+          state,
+          newEvents,
+          {
+            kind: 'power_penalty',
+            actorId: player.id,
+            actorName: player.name,
+            amount: 2,
+            message: `${player.name} can't finish on a power card! +2 penalty.`,
+          },
+          now
+        );
+        state.stateVersion += 1;
+        return { state, newEvents };
+      }
+
       player.saidUno = true;
       if (state.unoCatchTargetId === player.id) {
         state.unoCatchTargetId = null;
@@ -511,7 +555,7 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
       const target = state.players.find((p) => p.id === action.targetId);
       if (!catcher || !target) return fail('Player not found.');
 
-      drawCardsIntoHand(state, target, 2);
+      drawCardsIntoHand(state, target, 2, newEvents, now);
       state.unoCatchTargetId = null;
       pushEvent(
         state,
@@ -552,9 +596,18 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
           state.activeColor,
           state.pendingDraw,
           state.pendingDrawSource,
-          state.rules
+          state.rules,
+          ap.hand.length
         )
       ) {
+        if (
+          state.rules.disallowPowerCardFinish &&
+          ap.hand.length === 1 &&
+          isPowerCard(card) &&
+          state.pendingDraw === 0
+        ) {
+          return fail("Can't finish on a power card — draw a card instead.");
+        }
         return fail('That card cannot be played right now.');
       }
 
@@ -684,7 +737,7 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
           );
           advanceTurn(state, 1, now);
         } else {
-          if (victim) drawCardsIntoHand(state, victim, newPending);
+          if (victim) drawCardsIntoHand(state, victim, newPending, newEvents, now);
           state.pendingDraw = 0;
           state.pendingDrawSource = null;
           pushEvent(
@@ -771,7 +824,7 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
           );
           advanceTurn(state, 1, now);
         } else {
-          if (victim) drawCardsIntoHand(state, victim, newPending);
+          if (victim) drawCardsIntoHand(state, victim, newPending, newEvents, now);
           state.pendingDraw = 0;
           state.pendingDrawSource = null;
           pushEvent(
@@ -854,7 +907,7 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
       // Penalty draw (from +2 / +4)
       if (state.pendingDraw > 0) {
         const count = state.pendingDraw;
-        drawCardsIntoHand(state, ap, count);
+        drawCardsIntoHand(state, ap, count, newEvents, now);
         state.pendingDraw = 0;
         state.pendingDrawSource = null;
         state.pendingChallenge = null;
@@ -882,7 +935,7 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
       const maxDraw = state.rules.drawUntilPlayable ? 24 : 1;
 
       for (let i = 0; i < maxDraw; i++) {
-        const drawn = drawCardsIntoHand(state, ap, 1);
+        const drawn = drawCardsIntoHand(state, ap, 1, newEvents, now);
         if (drawn.length === 0) break;
         lastDrawn = drawn[0];
         totalDrawn += 1;
@@ -963,7 +1016,7 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
 
       if (ch.offenderHadColorMatch && offender) {
         // Challenge succeeded! Offender draws 4, challenger plays normally.
-        drawCardsIntoHand(state, offender, 4);
+        drawCardsIntoHand(state, offender, 4, newEvents, now);
         pushEvent(
           state,
           newEvents,
@@ -981,7 +1034,7 @@ export function unoReducer(input: UnoState, action: UnoAction): UnoReduceResult 
         state.turnDeadline = computeDeadline(state.rules, now);
       } else {
         // Challenge failed! Challenger draws 6 and loses turn.
-        drawCardsIntoHand(state, ap, 6);
+        drawCardsIntoHand(state, ap, 6, newEvents, now);
         pushEvent(
           state,
           newEvents,

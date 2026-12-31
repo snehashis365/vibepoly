@@ -35,6 +35,8 @@ export interface UnoRules {
   allowWild4Challenge: boolean;
   /** Official UNO call & +2 catch penalty */
   unoCallEnabled: boolean;
+  /** Disallow finishing on Skip/Reverse/+2/Wild/+4; calling UNO with only a power card gives +2 penalty */
+  disallowPowerCardFinish: boolean;
   turnTimerSec: 0 | 15 | 30 | 60;
 }
 
@@ -100,6 +102,8 @@ export interface UnoLogEvent {
     | 'stack'
     | 'uno'
     | 'catch'
+    | 'reshuffle'
+    | 'power_penalty'
     | 'challenge_win'
     | 'challenge_fail'
     | 'round_over'
@@ -219,6 +223,7 @@ export const DEFAULT_UNO_RULES: UnoRules = {
   drawUntilPlayable: false,
   allowWild4Challenge: true,
   unoCallEnabled: true,
+  disallowPowerCardFinish: false,
   turnTimerSec: 30,
 };
 

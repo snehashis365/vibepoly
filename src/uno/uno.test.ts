@@ -252,4 +252,46 @@ assert.equal(
   77
 );
 
+// 7. House rule: disallow power card finish (+2 penalty if calling UNO with only a power card)
+let pf = makePlayingState(2, { disallowPowerCardFinish: true, unoCallEnabled: true });
+pf.phase = 'playing';
+pf.activePlayerIndex = 0;
+pf.activeColor = 'red';
+pf.pendingDraw = 0;
+pf.pendingDrawSource = null;
+pf.pendingChallenge = null;
+pf.unoCatchTargetId = null;
+pf.discardPile = [{ id: 'top-pf', color: 'red', kind: 'number', value: 3 }];
+pf.players[0].hand = [{ id: 'only-skip', color: 'red', kind: 'skip' }];
+pf.players[1].hand = [{ id: 'p1-safe', color: 'blue', kind: 'number', value: 9 }];
+
+// Trying to play Skip as last card must fail!
+const pfFail = unoReducer(pf, { type: 'PLAY_CARD', playerId: 'p0', cardId: 'only-skip' });
+assert.notEqual(pfFail.error, undefined);
+
+// Calling UNO while holding ONLY a power card incurs +2 penalty!
+const pfPen = unoReducer(pf, { type: 'SAY_UNO', playerId: 'p0' });
+assert.equal(pfPen.error, undefined);
+assert.equal(pfPen.state.players[0].hand.length, 3); // 1 + 2 penalty
+assert.equal(pfPen.newEvents.some((e) => e.kind === 'power_penalty'), true);
+
+// 8. Reshuffle event emitted when draw pile hits 0
+let rs = makePlayingState(2);
+rs.phase = 'playing';
+rs.activePlayerIndex = 0;
+rs.pendingDraw = 0;
+rs.pendingDrawSource = null;
+rs.pendingChallenge = null;
+rs.drawPile = [];
+rs.discardPile = [
+  { id: 'd1', color: 'red', kind: 'number', value: 1 },
+  { id: 'd2', color: 'yellow', kind: 'number', value: 2 },
+  { id: 'd3', color: 'green', kind: 'number', value: 3 },
+];
+rs.activeColor = 'green';
+const rsRes = unoReducer(rs, { type: 'DRAW_CARD', playerId: 'p0' });
+assert.equal(rsRes.error, undefined);
+assert.equal(rsRes.newEvents.some((e) => e.kind === 'reshuffle'), true);
+assert.equal(rsRes.state.discardPile.length, 1);
+
 console.log('ALL UNO TESTS PASSED!');

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Bot,
+  Camera,
   Check,
   Cloud,
   Copy,
@@ -11,9 +12,11 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { useRef } from 'react';
 import { BOT_NAME_POOL } from '../../game/bot';
 import { PLAYER_ACCENT_COLORS } from '../../game/boardData';
 import type { LocalProfile } from '../../game/types';
+import { compressAvatarFile } from '../../services/profile';
 import type { UnoAction, UnoClientView, UnoRules } from '../../uno/types';
 
 interface UnoLobbyModalProps {
@@ -25,6 +28,7 @@ interface UnoLobbyModalProps {
   onJoinRoom: (roomId: string) => void;
   onLeaveRoom: () => void;
   onAction: (action: UnoAction) => void;
+  onUpdateProfile?: (patch: Partial<LocalProfile>) => void;
   onSwitchToVibePoly: () => void;
 }
 
@@ -37,10 +41,22 @@ export const UnoLobbyModal: React.FC<UnoLobbyModalProps> = ({
   onJoinRoom,
   onLeaveRoom,
   onAction,
+  onUpdateProfile,
   onSwitchToVibePoly,
 }) => {
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleAvatarUpload = async (file?: File | null) => {
+    if (!file || !onUpdateProfile) return;
+    try {
+      const dataUrl = await compressAvatarFile(file);
+      onUpdateProfile({ avatarDataUrl: dataUrl });
+    } catch {
+      // ignore invalid image
+    }
+  };
 
   const me = roomState?.players.find((p) => p.id === profile.id) ?? null;
   const isHost = Boolean(me?.isHost);
@@ -159,6 +175,47 @@ export const UnoLobbyModal: React.FC<UnoLobbyModalProps> = ({
               </div>
             )}
 
+            {/* Shared VibePoly profile preview */}
+            <div className="mt-5 w-full max-w-sm flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-black/30 border border-white/10">
+              <button
+                type="button"
+                onClick={() => avatarInputRef.current?.click()}
+                className="relative w-11 h-11 rounded-full overflow-hidden border-2 shrink-0 group"
+                style={{ borderColor: profile.accentColor, background: profile.accentColor }}
+                title="Change shared avatar"
+              >
+                {profile.avatarDataUrl ? (
+                  <img src={profile.avatarDataUrl} alt="" className="w-full h-full object-cover" />
+                ) : (
+                  <span className="text-xs font-black text-white">
+                    {profile.name.slice(0, 2).toUpperCase()}
+                  </span>
+                )}
+                <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                  <Camera size={14} className="text-white" />
+                </span>
+              </button>
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => void handleAvatarUpload(e.target.files?.[0])}
+              />
+              <div className="flex-1 min-w-0 text-left">
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Shared VibePoly Profile
+                </span>
+                <input
+                  type="text"
+                  maxLength={20}
+                  value={profile.name}
+                  onChange={(e) => onUpdateProfile?.({ name: e.target.value })}
+                  className="w-full bg-transparent text-sm font-bold text-white focus:outline-none truncate"
+                />
+              </div>
+            </div>
+
             <div className="mt-6 w-full max-w-sm space-y-3">
               <button
                 type="button"
@@ -257,10 +314,16 @@ export const UnoLobbyModal: React.FC<UnoLobbyModalProps> = ({
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div
-                          className="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
+                          className="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 overflow-hidden border border-white/25"
                           style={{ background: p.accentColor }}
                         >
-                          {p.isBot ? <Bot size={14} /> : p.name.slice(0, 2).toUpperCase()}
+                          {p.isBot ? (
+                            <Bot size={14} />
+                          ) : p.avatarDataUrl ? (
+                            <img src={p.avatarDataUrl} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            p.name.slice(0, 2).toUpperCase()
+                          )}
                         </div>
                         <span className="text-xs font-semibold text-white truncate">
                           {p.name}
@@ -341,6 +404,16 @@ export const UnoLobbyModal: React.FC<UnoLobbyModalProps> = ({
                       disabled={!isHost}
                       checked={roomState.rules.unoCallEnabled}
                       onChange={(e) => updateRule('unoCallEnabled', e.target.checked)}
+                      className="accent-amber-400"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="text-slate-200">No power card finish (+2 penalty)</span>
+                    <input
+                      type="checkbox"
+                      disabled={!isHost}
+                      checked={roomState.rules.disallowPowerCardFinish}
+                      onChange={(e) => updateRule('disallowPowerCardFinish', e.target.checked)}
                       className="accent-amber-400"
                     />
                   </label>

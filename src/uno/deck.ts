@@ -66,15 +66,25 @@ export function isWildCard(card: UnoCard): boolean {
   return card.kind === 'wild' || card.kind === 'wild4';
 }
 
+export function isPowerCard(card: UnoCard): boolean {
+  return card.kind !== 'number';
+}
+
 export function canPlayCard(
   card: UnoCard,
   topDiscard: UnoCard | null,
   activeColor: UnoColor,
   pendingDraw: number,
   pendingDrawSource: 'draw2' | 'wild4' | null,
-  rules: UnoRules
+  rules: UnoRules,
+  handLength?: number
 ): boolean {
   if (!topDiscard) return true;
+
+  // House rule: cannot finish the game by playing a power card as your last card
+  if (rules.disallowPowerCardFinish && handLength === 1 && isPowerCard(card) && pendingDraw === 0) {
+    return false;
+  }
 
   // When a draw penalty is pending, only stacking cards are legal (if stacking enabled)
   if (pendingDraw > 0) {

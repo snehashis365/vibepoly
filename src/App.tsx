@@ -1879,6 +1879,7 @@ export default function App() {
             profile={profile}
             cloudServerUrl={cloudServerUrl}
             initialRoomId={initialHashUno}
+            onUpdateProfile={(patch) => handleUpdateProfile({ ...profile, ...patch })}
             onExitToVibePoly={() => setActiveGame('vibepoly')}
           />
         </div>

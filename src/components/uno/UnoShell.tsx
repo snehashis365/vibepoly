@@ -13,6 +13,7 @@ interface UnoShellProps {
   profile: LocalProfile;
   cloudServerUrl: string;
   initialRoomId?: string | null;
+  onUpdateProfile?: (patch: Partial<LocalProfile>) => void;
   onExitToVibePoly: () => void;
 }
 
@@ -57,6 +58,13 @@ function playUnoEventAudio(ev: UnoLogEvent): void {
     case 'challenge_fail':
       soundEngine.playCardPenalty();
       break;
+    case 'reshuffle':
+      soundEngine.playCardDraw();
+      soundEngine.playCardReverse();
+      break;
+    case 'power_penalty':
+      soundEngine.playUnoCatch();
+      break;
     case 'round_over':
     case 'game_over':
       soundEngine.playVictory();
@@ -70,6 +78,7 @@ export const UnoShell: React.FC<UnoShellProps> = ({
   profile,
   cloudServerUrl,
   initialRoomId = null,
+  onUpdateProfile,
   onExitToVibePoly,
 }) => {
   const [roomState, setRoomState] = useState<UnoClientView | null>(null);
@@ -208,6 +217,23 @@ export const UnoShell: React.FC<UnoShellProps> = ({
     [showToast]
   );
 
+  const handleProfileChange = useCallback(
+    (patch: Partial<LocalProfile>) => {
+      onUpdateProfile?.(patch);
+      clientRef.current?.updateProfile({ ...profile, ...patch });
+      if (roomState?.phase === 'lobby') {
+        clientRef.current?.sendAction({
+          type: 'UPDATE_PROFILE',
+          playerId: profile.id,
+          name: patch.name,
+          accentColor: patch.accentColor,
+          avatarDataUrl: patch.avatarDataUrl,
+        });
+      }
+    },
+    [onUpdateProfile, profile, roomState?.phase]
+  );
+
   if (!roomState || roomState.phase === 'lobby') {
     return (
       <UnoLobbyModal
@@ -222,6 +248,7 @@ export const UnoShell: React.FC<UnoShellProps> = ({
         onJoinRoom={(id) => void connectToRoom(id, false)}
         onLeaveRoom={() => void leaveRoom()}
         onAction={handleAction}
+        onUpdateProfile={handleProfileChange}
         onSwitchToVibePoly={handleExit}
       />
     );

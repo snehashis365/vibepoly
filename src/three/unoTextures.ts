@@ -124,8 +124,14 @@ export class UnoTextureCache {
   private arrowCwTex: THREE.CanvasTexture | null = null;
   private arrowCcwTex: THREE.CanvasTexture | null = null;
   private skipBurstTex: THREE.CanvasTexture | null = null;
-  private drawCountTexMap = new Map<number, THREE.CanvasTexture>();
+  private vfxBadgeCache = new Map<string, THREE.CanvasTexture>();
+  private avatarImages = new Map<string, HTMLImageElement | 'loading' | 'error'>();
   private nameplates = new Map<string, THREE.CanvasTexture>();
+  private onAvatarLoaded?: () => void;
+
+  setAvatarLoadCallback(cb: () => void): void {
+    this.onAvatarLoaded = cb;
+  }
 
   getCardFace(card: UnoCard): THREE.CanvasTexture {
     const key = getCardKey(card);
@@ -525,35 +531,46 @@ export class UnoTextureCache {
     return this.skipBurstTex;
   }
 
-  getDrawCountBadge(count: number): THREE.CanvasTexture {
-    const cached = this.drawCountTexMap.get(count);
+  getVfxBadge(
+    label: string,
+    bgHex: string,
+    textHex = '#ffffff',
+    borderHex = '#ffffff'
+  ): THREE.CanvasTexture {
+    const key = `${label}|${bgHex}|${textHex}|${borderHex}`;
+    const cached = this.vfxBadgeCache.get(key);
     if (cached) return cached;
-    if (this.drawCountTexMap.size > 32) {
-      for (const t of this.drawCountTexMap.values()) t.dispose();
-      this.drawCountTexMap.clear();
-    }
-    const w = 128;
-    const h = 64;
+
+    const w = 256;
+    const h = 128;
     const canvas = document.createElement('canvas');
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, w, h);
 
-    drawRoundedRect(ctx, 6, 8, w - 12, h - 16, 24);
-    ctx.fillStyle = 'rgba(15, 20, 29, 0.94)';
+    ctx.shadowColor = bgHex;
+    ctx.shadowBlur = 20;
+    drawRoundedRect(ctx, 20, 22, w - 40, h - 44, 42);
+    ctx.fillStyle = bgHex;
     ctx.fill();
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = 'rgba(255, 210, 0, 0.9)';
+
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = borderHex;
     ctx.stroke();
 
-    ctx.font = '900 30px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.font = 'italic 900 54px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fff8dc';
-    ctx.fillText(String(count), w / 2, h / 2 + 1);
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.strokeText(label, w / 2, h / 2 + 2);
+    ctx.fillStyle = textHex;
+    ctx.fillText(label, w / 2, h / 2 + 2);
 
     const tex = configureColorTex(canvas, 4);
-    this.drawCountTexMap.set(count, tex);
+    this.vfxBadgeCache.set(key, tex);
     return tex;
   }
 
@@ -564,11 +581,27 @@ export class UnoTextureCache {
     isActive: boolean,
     unoState: 'none' | 'uno' | 'catch',
     scoreText: string,
-    isBot: boolean
+    isBot: boolean,
+    avatarDataUrl?: string | null
   ): THREE.CanvasTexture {
-    const key = `${name}|${handCount}|${accentHex}|${isActive}|${unoState}|${scoreText}|${isBot}`;
+    const avatarReady =
+      avatarDataUrl && this.avatarImages.get(avatarDataUrl) instanceof HTMLImageElement;
+    const key = `${name}|${handCount}|${accentHex}|${isActive}|${unoState}|${scoreText}|${isBot}|${avatarReady ? avatarDataUrl!.slice(-18) : 'no'}`;
     const cached = this.nameplates.get(key);
     if (cached) return cached;
+
+    if (avatarDataUrl && !this.avatarImages.has(avatarDataUrl)) {
+      this.avatarImages.set(avatarDataUrl, 'loading');
+      const img = new Image();
+      img.onload = () => {
+        this.avatarImages.set(avatarDataUrl, img);
+        this.onAvatarLoaded?.();
+      };
+      img.onerror = () => {
+        this.avatarImages.set(avatarDataUrl, 'error');
+      };
+      img.src = avatarDataUrl;
+    }
 
     if (this.nameplates.size > 48) {
       for (const t of this.nameplates.values()) t.dispose();
@@ -590,19 +623,31 @@ export class UnoTextureCache {
       unoState === 'catch' ? '#ff3b45' : isActive ? '#ffd200' : 'rgba(255,255,255,0.24)';
     ctx.stroke();
 
+    // Circular avatar (uses shared VibePoly profile picture when available!)
+    ctx.save();
     ctx.beginPath();
     ctx.arc(48, 54, 24, 0, Math.PI * 2);
     ctx.fillStyle = accentHex;
     ctx.fill();
+    const imgEntry = avatarDataUrl ? this.avatarImages.get(avatarDataUrl) : undefined;
+    if (imgEntry instanceof HTMLImageElement) {
+      ctx.save();
+      ctx.clip();
+      ctx.drawImage(imgEntry, 24, 30, 48, 48);
+      ctx.restore();
+    } else {
+      ctx.font = '900 19px "Plus Jakarta Sans", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(name.slice(0, 2).toUpperCase(), 48, 55);
+    }
+    ctx.beginPath();
+    ctx.arc(48, 54, 24, 0, Math.PI * 2);
     ctx.strokeStyle = isActive ? '#ffd200' : 'rgba(255,255,255,0.75)';
     ctx.lineWidth = 3.5;
     ctx.stroke();
-
-    ctx.font = '900 19px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(name.slice(0, 2).toUpperCase(), 48, 55);
+    ctx.restore();
 
     ctx.textAlign = 'left';
     ctx.font = '800 24px "Plus Jakarta Sans", system-ui, sans-serif';
@@ -653,8 +698,9 @@ export class UnoTextureCache {
     this.arrowCwTex?.dispose();
     this.arrowCcwTex?.dispose();
     this.skipBurstTex?.dispose();
-    for (const t of this.drawCountTexMap.values()) t.dispose();
-    this.drawCountTexMap.clear();
+    for (const t of this.vfxBadgeCache.values()) t.dispose();
+    this.vfxBadgeCache.clear();
+    this.avatarImages.clear();
     for (const t of this.nameplates.values()) t.dispose();
     this.nameplates.clear();
   }
