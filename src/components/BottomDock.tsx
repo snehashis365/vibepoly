@@ -24,6 +24,7 @@ interface BottomDockProps {
   diceStatusLabel: string | null;
   graphicsTier: GraphicsTier;
   cameraPreset: CameraPreset;
+  autoFollowMove?: boolean;
   view2D: boolean;
   muted: boolean;
   hudHidden: boolean;
@@ -41,6 +42,7 @@ interface BottomDockProps {
   onOpenDebtModal: () => void;
   onSettleDebt: () => void;
   onToggleBirdEye: () => void;
+  onToggleAutoFollow?: () => void;
   onCameraPreset: (preset: CameraPreset) => void;
   onGraphicsTier: (tier: GraphicsTier) => void;
   onToggle2D: () => void;
@@ -57,6 +59,7 @@ export function BottomDock({
   diceStatusLabel,
   graphicsTier,
   cameraPreset,
+  autoFollowMove = true,
   view2D,
   muted,
   hudHidden,
@@ -74,6 +77,7 @@ export function BottomDock({
   onOpenDebtModal,
   onSettleDebt,
   onToggleBirdEye,
+  onToggleAutoFollow,
   onCameraPreset,
   onGraphicsTier,
   onToggle2D,
@@ -257,6 +261,21 @@ export function BottomDock({
                 {label}
               </button>
             ))}
+            {onToggleAutoFollow && (
+              <button
+                type="button"
+                onClick={onToggleAutoFollow}
+                title="Automatically zoom in & follow moving pieces in Overview mode"
+                aria-pressed={autoFollowMove}
+                className={`px-2 py-1.5 rounded-md text-[10px] font-bold border cursor-pointer whitespace-nowrap transition-colors ${
+                  autoFollowMove
+                    ? 'bg-[#1D352A] text-[#86EFAC] border-[#22C55E]/40'
+                    : 'bg-[#212630] text-[#9DA5B4] border-[#2D333D] hover:text-[#F2F4F7]'
+                }`}
+              >
+                Auto-Cam {autoFollowMove ? 'ON' : 'OFF'}
+              </button>
+            )}
           </div>
         )}
 
@@ -417,6 +436,21 @@ export function BottomDock({
                   Dice
                 </button>
               </div>
+            )}
+
+            {!view2D && onToggleAutoFollow && (
+              <button
+                type="button"
+                onClick={onToggleAutoFollow}
+                aria-pressed={autoFollowMove}
+                className={`w-full min-h-[36px] px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  autoFollowMove
+                    ? 'bg-[#1D352A] text-[#86EFAC] border-[#22C55E]/45'
+                    : 'bg-[#212630] text-[#9DA5B4] border-[#2D333D]'
+                }`}
+              >
+                Auto-Follow on Move: {autoFollowMove ? 'ON' : 'OFF'}
+              </button>
             )}
 
             <div className="grid grid-cols-2 gap-1.5">

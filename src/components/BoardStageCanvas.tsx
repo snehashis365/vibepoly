@@ -13,6 +13,7 @@ interface BoardStageCanvasProps {
   cameraTrigger: number;
   titleOrbit: boolean;
   selectedSpaceIndex?: number | null;
+  autoFollowMove?: boolean;
   onSelectSpace: (spaceIndex: number) => void;
   onWebGLContextLost: () => void;
   onMovementComplete?: () => void;
@@ -29,6 +30,7 @@ export function BoardStageCanvas({
   cameraTrigger,
   titleOrbit,
   selectedSpaceIndex = null,
+  autoFollowMove = true,
   onSelectSpace,
   onWebGLContextLost,
   onMovementComplete,
@@ -51,6 +53,7 @@ export function BoardStageCanvas({
     });
     stageRef.current = stage;
     stage.setTitleOrbit(titleOrbit);
+    stage.setAutoFollowMove(autoFollowMove);
     stage.syncState(gameState, [], debtHighlightIndices, heldTokenPositions);
     if (!titleOrbit && cameraPreset !== 'overview') {
       stage.setCameraPreset(cameraPreset, true);
@@ -88,6 +91,10 @@ export function BoardStageCanvas({
   useEffect(() => {
     stageRef.current?.setSelectedSpace(selectedSpaceIndex);
   }, [selectedSpaceIndex]);
+
+  useEffect(() => {
+    stageRef.current?.setAutoFollowMove(autoFollowMove);
+  }, [autoFollowMove]);
 
   return (
     <div

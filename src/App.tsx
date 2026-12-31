@@ -239,6 +239,7 @@ export default function App() {
   const [graphicsTier, setGraphicsTier] = useState<GraphicsTier>(() => loadGraphicsTier());
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('overview');
   const [cameraTrigger, setCameraTrigger] = useState(0);
+  const [autoFollowMove, setAutoFollowMove] = useState(true);
   const [view2D, setView2D] = useState(false);
   const [webglLost, setWebglLost] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -1757,6 +1758,7 @@ export default function App() {
           cameraTrigger={cameraTrigger}
           titleOrbit={gameState.phase === 'lobby'}
           selectedSpaceIndex={selectedSpaceIndex}
+          autoFollowMove={autoFollowMove}
           onSelectSpace={(idx) => setSelectedSpaceIndex(idx)}
           onWebGLContextLost={() => {
             setWebglLost(true);
@@ -2337,6 +2339,7 @@ export default function App() {
             diceStatusLabel={diceStatusLabel}
             graphicsTier={graphicsTier}
             cameraPreset={cameraPreset}
+            autoFollowMove={autoFollowMove}
             view2D={!show3D}
             muted={muted}
             hudHidden={hudHidden}
@@ -2390,6 +2393,7 @@ export default function App() {
               )
             }
             onToggleBirdEye={handleToggleBirdEye}
+            onToggleAutoFollow={() => setAutoFollowMove((prev) => !prev)}
             onCameraPreset={handleCameraPreset}
             onGraphicsTier={handleGraphicsTierChange}
             onToggle2D={() => {

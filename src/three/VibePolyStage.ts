@@ -163,11 +163,16 @@ export class VibePolyStage {
   private activeBeacon: THREE.Group;
   private activeBeaconRingMat: THREE.MeshBasicMaterial;
   private activePlayerId: string | null = null;
+  private visualActivePlayerId: string | null = null;
   private pingRing: THREE.Mesh;
   private pingAnim: PingAnim | null = null;
   private cameraGoal: CameraGoal | null = null;
   private preAuctionCamera: CameraGoal | null = null;
   private auctionCameraOverridden = false;
+  private autoFollowMove = true;
+  private autoFollowActive = false;
+  private autoFollowOverridden = false;
+  private autoFollowReturnTimer = 0;
   private lastDiceCenter = { x: -3.15, z: 3.95 };
   private wasInAuction = false;
   private activePreset: CameraPreset = 'overview';
@@ -283,6 +288,11 @@ export class VibePolyStage {
       this.titleOrbitEnabled = false;
       if (this.wasInAuction) {
         this.auctionCameraOverridden = true;
+      }
+      if (this.autoFollowActive) {
+        this.autoFollowOverridden = true;
+        this.autoFollowActive = false;
+        this.autoFollowReturnTimer = 0;
       }
     });
 
@@ -797,10 +807,25 @@ export class VibePolyStage {
     };
   }
 
+  public setAutoFollowMove(enabled: boolean) {
+    this.autoFollowMove = enabled;
+    if (!enabled && this.autoFollowActive) {
+      this.autoFollowActive = false;
+      this.autoFollowReturnTimer = 0;
+      if (this.activePreset === 'overview' && !this.titleOrbitEnabled) {
+        this.cameraGoal = this.computePresetGoal('overview');
+      }
+    }
+    this.requestRender();
+  }
+
   public setCameraPreset(preset: CameraPreset, immediate = false) {
     this.activePreset = preset;
     this.titleOrbitEnabled = false;
     this.preAuctionCamera = null;
+    this.autoFollowActive = false;
+    this.autoFollowOverridden = false;
+    this.autoFollowReturnTimer = 0;
     this.cameraGoal = this.computePresetGoal(preset);
     if (immediate && this.cameraGoal) {
       this.camera.position.copy(this.cameraGoal.position);
@@ -902,6 +927,12 @@ export class VibePolyStage {
         ? state.turnOrder[state.activePlayerIndex] ?? null
         : null;
 
+    // Defer visual active morph until dice tumble, settle beat, and token hop finish
+    const isMotionBusy = Boolean(this.diceAnim || this.hopDelayTimer > 0 || this.hopQueue.length > 0);
+    if (!isMotionBusy || !this.visualActivePlayerId) {
+      this.visualActivePlayerId = this.activePlayerId;
+    }
+
     const activeIds = new Set(state.players.filter((p) => !p.bankrupt).map((p) => p.id));
     for (const [id, entry] of this.tokenMeshes) {
       if (!activeIds.has(id)) {
@@ -923,7 +954,7 @@ export class VibePolyStage {
         entry.initial !== initial ||
         entry.avatarUrl !== avatarUrl
       ) {
-        const prevBlend = entry ? entry.activeBlend : p.id === this.activePlayerId ? 1 : 0;
+        const prevBlend = entry ? entry.activeBlend : p.id === this.visualActivePlayerId ? 1 : 0;
         if (entry) {
           this.scene.remove(entry.group);
           entry.handle.dispose();
@@ -937,7 +968,7 @@ export class VibePolyStage {
           () => this.requestRender()
         );
         handle.setActiveBlend(prevBlend);
-        const s = p.id === this.activePlayerId ? TOKEN_ACTIVE_SCALE : TOKEN_REST_SCALE;
+        const s = p.id === this.visualActivePlayerId ? TOKEN_ACTIVE_SCALE : TOKEN_REST_SCALE;
         handle.group.scale.setScalar(s);
         const slot = this.findPlayerSlot(state, p.id, p.position);
         handle.group.position.set(slot.x, BOARD_TOP_Y + 0.012, slot.z);
@@ -984,6 +1015,10 @@ export class VibePolyStage {
             } else {
               this.setCameraPreset('follow');
             }
+          } else if (this.activePreset === 'overview' && this.autoFollowMove && !this.titleOrbitEnabled) {
+            this.autoFollowOverridden = false;
+            this.autoFollowReturnTimer = 0;
+            this.autoFollowActive = true;
           }
         }
       } else if (ev.type === 'TURN_CHANGED') {
@@ -1056,7 +1091,7 @@ export class VibePolyStage {
       const effectivePos = this.getEffectivePosition(state, p.id, p.position);
       const slot = this.findPlayerSlot(state, p.id, effectivePos);
       entry.group.position.set(slot.x, BOARD_TOP_Y + 0.012, slot.z);
-      const isActive = p.id === this.activePlayerId;
+      const isActive = p.id === this.visualActivePlayerId;
       const s = isActive ? TOKEN_ACTIVE_SCALE : TOKEN_REST_SCALE;
       entry.group.scale.set(s, s, s);
       entry.handle.setActiveBlend(entry.activeBlend);
@@ -1065,11 +1100,12 @@ export class VibePolyStage {
   }
 
   private updateActiveBeacon() {
-    if (!this.activePlayerId) {
+    const beaconId = this.visualActivePlayerId ?? this.activePlayerId;
+    if (!beaconId) {
       this.activeBeacon.visible = false;
       return;
     }
-    const entry = this.tokenMeshes.get(this.activePlayerId);
+    const entry = this.tokenMeshes.get(beaconId);
     if (!entry) {
       this.activeBeacon.visible = false;
       return;
@@ -1414,7 +1450,7 @@ export class VibePolyStage {
         hop.segmentElapsed += dt;
         const t = Math.min(1, hop.segmentElapsed / hop.segmentDuration);
         const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-        const baseScale = hop.playerId === this.activePlayerId ? TOKEN_ACTIVE_SCALE : TOKEN_REST_SCALE;
+        const baseScale = hop.playerId === this.visualActivePlayerId ? TOKEN_ACTIVE_SCALE : TOKEN_REST_SCALE;
 
         entry.group.position.x = THREE.MathUtils.lerp(hop.startX, target.x, ease);
         entry.group.position.z = THREE.MathUtils.lerp(hop.startZ, target.z, ease);
@@ -1436,8 +1472,15 @@ export class VibePolyStage {
             this.spawnPing(target.x, target.z, entry.color, 0.95);
           }
         }
-        // Continuously track the hopping token when Follow camera is active
-        if (this.activePreset === 'follow' && !this.titleOrbitEnabled) {
+        // Continuously track the hopping token when Follow camera or default Auto-Follow-on-Move is active
+        const shouldTrackMove =
+          !this.titleOrbitEnabled &&
+          (this.activePreset === 'follow' ||
+            (this.activePreset === 'overview' &&
+              this.autoFollowMove &&
+              this.autoFollowActive &&
+              !this.autoFollowOverridden));
+        if (shouldTrackMove) {
           const wx = entry.group.position.x;
           const wz = entry.group.position.z;
           const radialLen = Math.hypot(wx, wz);
@@ -1453,7 +1496,33 @@ export class VibePolyStage {
     // Fire movement-complete callback once dice tumble, settle pause, and every token hop finish
     if (this.movementInFlight && !this.diceAnim && this.hopDelayTimer <= 0 && this.hopQueue.length === 0) {
       this.movementInFlight = false;
+      // Only morph the active player token AFTER movement finishes completely
+      if (this.visualActivePlayerId !== this.activePlayerId) {
+        this.visualActivePlayerId = this.activePlayerId;
+        this.updateActiveBeacon();
+        if (this.currentState) this.seatAllTokens(this.currentState);
+      }
+      if (this.autoFollowActive && !this.autoFollowOverridden && !this.wasInAuction) {
+        this.autoFollowReturnTimer = 0.75;
+      }
       this.callbacks.onMovementComplete?.();
+    }
+
+    // Gently return to Overview after an auto-follow move finishes (unless overridden or in auction)
+    if (this.autoFollowReturnTimer > 0) {
+      this.autoFollowReturnTimer = Math.max(0, this.autoFollowReturnTimer - dt);
+      active = true;
+      if (this.autoFollowReturnTimer === 0) {
+        this.autoFollowActive = false;
+        if (
+          this.activePreset === 'overview' &&
+          !this.autoFollowOverridden &&
+          !this.wasInAuction &&
+          !this.titleOrbitEnabled
+        ) {
+          this.cameraGoal = this.computePresetGoal('overview');
+        }
+      }
     }
 
     // Expanding sonar blip ring animation
@@ -1473,8 +1542,9 @@ export class VibePolyStage {
     }
 
     // Smoothly morph tokens between idle poker-chip medallion (0) and active chess pawn + floating orb (1)
+    const morphTargetId = this.visualActivePlayerId ?? this.activePlayerId;
     for (const [id, entry] of this.tokenMeshes) {
-      const targetBlend = id === this.activePlayerId ? 1 : 0;
+      const targetBlend = id === morphTargetId ? 1 : 0;
       if (Math.abs(entry.activeBlend - targetBlend) > 0.004) {
         const next = THREE.MathUtils.damp(entry.activeBlend, targetBlend, 9, dt);
         entry.activeBlend = Math.abs(next - targetBlend) < 0.008 ? targetBlend : next;
