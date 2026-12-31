@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Dices, Sparkles, X } from 'lucide-react';
 import { formatINR } from '../game/currency';
 import {
@@ -76,6 +76,15 @@ export function CasinoModal({ player, canAct, onPlay, onSkip }: CasinoModalProps
     picks: number[];
     bet: number;
   } | null>(null);
+  const rollTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rollTimeoutRef.current !== null) {
+        window.clearTimeout(rollTimeoutRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!rolling) return;
@@ -113,7 +122,11 @@ export function CasinoModal({ player, canAct, onPlay, onSkip }: CasinoModalProps
     const snapshotBet = validBet;
     setRolling(true);
 
-    window.setTimeout(() => {
+    if (rollTimeoutRef.current !== null) {
+      window.clearTimeout(rollTimeoutRef.current);
+    }
+    rollTimeoutRef.current = window.setTimeout(() => {
+      rollTimeoutRef.current = null;
       const won = snapshotPicks.includes(finalDie);
       const payout = won ? calculateCasinoPayout(snapshotBet, snapshotPicks.length) : 0;
       const netDelta = won ? payout - snapshotBet : -snapshotBet;

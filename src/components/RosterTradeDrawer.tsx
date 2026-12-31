@@ -1,5 +1,6 @@
 import { ArrowLeftRight, ChevronLeft, ChevronRight, Clock, Pencil, Trash2, X } from 'lucide-react';
 import { formatMoney, getActivePlayer, getDisconnectPolicy, isNetworkMode } from '../game/rules';
+import { getPlayerInitials } from '../three/atlas';
 import type { DisconnectPolicy, GameState, TradeOffer } from '../game/types';
 
 interface RosterTradeDrawerProps {
@@ -117,7 +118,7 @@ export function RosterTradeDrawer({
                       className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-[#16191F] shrink-0"
                       style={{ backgroundColor: p.accentColor }}
                     >
-                      {p.name.slice(0, 1).toUpperCase()}
+                      {getPlayerInitials(p.name)}
                     </div>
                   )}
                   <div className="min-w-0">

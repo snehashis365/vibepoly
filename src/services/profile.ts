@@ -6,6 +6,8 @@ const PROFILE_KEY = 'vibepoly_profile_v1';
 const SNAPSHOT_KEY = 'vibepoly_snapshot_v1';
 const SNAPSHOT_HASH_KEY = 'vibepoly_snapshot_hash_v1';
 const QUALITY_KEY = 'vibepoly_quality_v1';
+const AUTO_FOLLOW_KEY = 'vibepoly_autofollow_v1';
+const FAST_MODE_KEY = 'vibepoly_fastmode_v1';
 const ACTIVE_SESSION_KEY = 'vibepoly_active_p2p_v1';
 let snapshotSaveSeq = 0;
 
@@ -73,6 +75,43 @@ export function loadGraphicsTier(): GraphicsTier {
 export function saveGraphicsTier(tier: GraphicsTier): void {
   try {
     localStorage.setItem(QUALITY_KEY, tier);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadAutoFollowPref(): boolean {
+  try {
+    const val = localStorage.getItem(AUTO_FOLLOW_KEY);
+    if (val === '0' || val === 'false') return false;
+    if (val === '1' || val === 'true') return true;
+  } catch {
+    // ignore
+  }
+  return true;
+}
+
+export function saveAutoFollowPref(enabled: boolean): void {
+  try {
+    localStorage.setItem(AUTO_FOLLOW_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+export function loadFastModePref(): boolean {
+  try {
+    const val = localStorage.getItem(FAST_MODE_KEY);
+    return val === '1' || val === 'true';
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+export function saveFastModePref(enabled: boolean): void {
+  try {
+    localStorage.setItem(FAST_MODE_KEY, enabled ? '1' : '0');
   } catch {
     // ignore
   }

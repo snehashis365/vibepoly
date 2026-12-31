@@ -901,7 +901,13 @@ export class VibePolyStage {
           this.scene.remove(prev);
           prev.traverse((c) => {
             if ((c as THREE.Mesh).isMesh) {
-              (c as THREE.Mesh).geometry.dispose();
+              const mesh = c as THREE.Mesh;
+              mesh.geometry.dispose();
+              if (Array.isArray(mesh.material)) {
+                mesh.material.forEach((m) => m.dispose());
+              } else {
+                mesh.material.dispose();
+              }
             }
           });
           this.upgradeGroups[s.index] = null;

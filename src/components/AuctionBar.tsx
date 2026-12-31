@@ -109,7 +109,7 @@ export function AuctionBar({ state, actingPlayerId, onBid, onPass, onExpire }: A
     : Math.max(0, Math.min(100, ((auction.endsAt - now) / (totalDurationSec * 1000)) * 100));
 
   return (
-    <div className="vp-bar-in fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(680px,95vw)] rounded-xl bg-[#151920]/96 border border-[#D4A14A]/70 shadow-2xl px-3.5 md:px-4 py-3 text-[#F2F4F7] pointer-events-auto overflow-hidden">
+    <div className="vp-bar-in fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-20 left-1/2 -translate-x-1/2 z-30 w-[min(680px,95vw)] max-h-[42dvh] md:max-h-none overflow-y-auto rounded-xl bg-[#151920]/96 border border-[#D4A14A]/70 shadow-2xl px-3.5 md:px-4 py-3 text-[#F2F4F7] pointer-events-auto">
       {!isLocal && (
         <div className="absolute top-0 left-0 right-0 h-1 bg-[#262B35]">
           <div

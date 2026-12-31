@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, ZoomIn, ZoomOut } from 'lucide-react';
 import { formatCompactINR } from '../game/currency';
 import { getBoardSpaceFooter } from '../game/rules';
+import { getPlayerInitials } from '../three/atlas';
 import type { GameState, SpaceState } from '../game/types';
 import { BrandLogo } from './BrandLogo';
 import { SpecialTileArt } from './SpecialTileArt';
@@ -9,6 +10,7 @@ import { SpecialTileArt } from './SpecialTileArt';
 interface Board2DFallbackProps {
   state: GameState;
   debtHighlightIndices: number[];
+  selectedSpaceIndex?: number | null;
   onSelectSpace: (index: number) => void;
 }
 
@@ -24,12 +26,14 @@ function Tile2D({
   space,
   state,
   highlighted,
+  selected,
   zoomLevel,
   onClick,
 }: {
   space: SpaceState;
   state: GameState;
   highlighted: boolean;
+  selected: boolean;
   zoomLevel: 0 | 1 | 2;
   onClick: () => void;
 }) {
@@ -52,11 +56,13 @@ function Tile2D({
       className={`relative flex flex-col justify-between ${
         zoomLevel === 2 ? 'p-1.5' : zoomLevel === 1 ? 'p-[2px]' : 'p-[1px] md:p-1.5'
       } text-left bg-[#F4F6F9] md:bg-[#FFFFFF] text-[#111827] border transition-colors overflow-hidden cursor-pointer hover:z-10 hover:ring-2 hover:ring-[#D4A14A] ${
-        highlighted
-          ? 'border-[#F59E0B] ring-2 ring-[#F59E0B]'
-          : owner
-            ? 'border-[#111827]'
-            : 'border-[#94A3B8] md:border-[#C9C2B3]'
+        selected
+          ? 'border-[#FDE047] ring-2 ring-[#FDE047] z-10'
+          : highlighted
+            ? 'border-[#F59E0B] ring-2 ring-[#F59E0B]'
+            : owner
+              ? 'border-[#111827]'
+              : 'border-[#94A3B8] md:border-[#C9C2B3]'
       } ${space.mortgaged ? 'opacity-55' : ''}`}
       title={`${space.name}${footer ? ` (${footer.isRent ? `Rent ${footer.label}` : footer.label})` : ''}`}
     >
@@ -129,7 +135,7 @@ function Tile2D({
             return (
               <span
                 key={p.id}
-                className={`inline-flex items-center justify-center ${chipSize} rounded-full font-black leading-none border shadow-sm shrink-0 ${
+                className={`inline-flex items-center justify-center ${chipSize} rounded-full font-black leading-none border shadow-sm shrink-0 overflow-hidden ${
                   isActive
                     ? 'border-[#FFFFFF] ring-1 ring-[#FFD600] z-10'
                     : 'border-[#FFFFFF]'
@@ -137,7 +143,15 @@ function Tile2D({
                 style={{ backgroundColor: p.accentColor, color: ink }}
                 title={`${p.name}${isActive ? ' (Current Turn)' : ''}`}
               >
-                {(p.name.trim()[0] || '?').toUpperCase()}
+                {p.avatarDataUrl ? (
+                  <img
+                    src={p.avatarDataUrl}
+                    alt={p.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  getPlayerInitials(p.name)
+                )}
               </span>
             );
           })}
@@ -180,6 +194,7 @@ function Tile2D({
 export function Board2DFallback({
   state,
   debtHighlightIndices,
+  selectedSpaceIndex = null,
   onSelectSpace,
 }: Board2DFallbackProps) {
   const highlightSet = new Set(debtHighlightIndices);
@@ -235,6 +250,7 @@ export function Board2DFallback({
               space={space}
               state={state}
               highlighted={highlightSet.has(space.index)}
+              selected={selectedSpaceIndex === space.index}
               zoomLevel={mobileZoomLevel}
               onClick={() => onSelectSpace(space.index)}
             />

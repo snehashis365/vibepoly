@@ -104,10 +104,14 @@ import {
   getCloudRoomIdFromHash,
   getRoomIdFromHash,
   loadActiveP2PSession,
+  loadAutoFollowPref,
+  loadFastModePref,
   loadGraphicsTier,
   loadLocalProfile,
   parseImportedGameJson,
   saveActiveP2PSession,
+  saveAutoFollowPref,
+  saveFastModePref,
   saveGameSnapshot,
   saveGraphicsTier,
   saveLocalProfile,
@@ -240,8 +244,8 @@ export default function App() {
   const [graphicsTier, setGraphicsTier] = useState<GraphicsTier>(() => loadGraphicsTier());
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('overview');
   const [cameraTrigger, setCameraTrigger] = useState(0);
-  const [autoFollowMove, setAutoFollowMove] = useState(true);
-  const [fastMode, setFastMode] = useState(false);
+  const [autoFollowMove, setAutoFollowMove] = useState(() => loadAutoFollowPref());
+  const [fastMode, setFastMode] = useState(() => loadFastModePref());
   const [view2D, setView2D] = useState(false);
   const [webglLost, setWebglLost] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -1826,6 +1830,7 @@ export default function App() {
         <Board2DFallback
           state={gameState}
           debtHighlightIndices={debtHighlightIndices}
+          selectedSpaceIndex={selectedSpaceIndex}
           onSelectSpace={(idx) => setSelectedSpaceIndex(idx)}
         />
       )}
@@ -2477,8 +2482,20 @@ export default function App() {
               )
             }
             onToggleBirdEye={handleToggleBirdEye}
-            onToggleAutoFollow={() => setAutoFollowMove((prev) => !prev)}
-            onToggleFastMode={() => setFastMode((prev) => !prev)}
+            onToggleAutoFollow={() =>
+              setAutoFollowMove((prev) => {
+                const next = !prev;
+                saveAutoFollowPref(next);
+                return next;
+              })
+            }
+            onToggleFastMode={() =>
+              setFastMode((prev) => {
+                const next = !prev;
+                saveFastModePref(next);
+                return next;
+              })
+            }
             onCameraPreset={handleCameraPreset}
             onGraphicsTier={handleGraphicsTierChange}
             onToggle2D={() => {
