@@ -28,7 +28,6 @@ import { RentModal, type RentPopupData } from './components/RentModal';
 import { SoundboardPane } from './components/SoundboardPane';
 import { RosterTradeDrawer } from './components/RosterTradeDrawer';
 import { TradeModal } from './components/TradeModal';
-import { UnoShell } from './components/uno/UnoShell';
 import {
   PLAYER_ACCENT_COLORS,
   RULES_PRESETS,
@@ -104,8 +103,6 @@ import {
   exportGameJson,
   getCloudRoomIdFromHash,
   getRoomIdFromHash,
-  getUnoRoomIdFromHash,
-  shouldOpenUnoFromUrl,
   loadActiveP2PSession,
   loadAutoFollowPref,
   loadFastModePref,
@@ -221,19 +218,6 @@ function buildInitialState(profile: LocalProfile, initialSlug: string, autoStart
 export default function App() {
   const initialProfile = useMemo(() => loadLocalProfile(), []);
   const initialHashRoom = useMemo(() => getRoomIdFromHash(), []);
-  const initialHashUno = useMemo(() => getUnoRoomIdFromHash(), []);
-  const [activeGame, setActiveGame] = useState<'vibepoly' | 'uno'>(() =>
-    shouldOpenUnoFromUrl() ? 'uno' : 'vibepoly'
-  );
-
-  useEffect(() => {
-    const onHashChange = () => {
-      if (shouldOpenUnoFromUrl()) setActiveGame('uno');
-      else setActiveGame('vibepoly');
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
   const initialHashCloud = useMemo(() => getCloudRoomIdFromHash(), []);
   const initialRoomSlug = useMemo(
     () => initialHashRoom ?? initialHashCloud ?? generateRoomSlug(),
@@ -1851,8 +1835,8 @@ export default function App() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#16191F] text-[#F2F4F7] select-none">
-      {/* Live 3D Stage or 2D Fallback (unmount while in UNO to avoid dual WebGL contexts) */}
-      {activeGame === 'vibepoly' && (show3D ? (
+      {/* Live 3D Stage or 2D Fallback */}
+      {show3D ? (
         <BoardStageCanvas
           gameState={gameState}
           events={eventBatch.events}
@@ -1880,47 +1864,11 @@ export default function App() {
           selectedSpaceIndex={selectedSpaceIndex}
           onSelectSpace={(idx) => setSelectedSpaceIndex(idx)}
         />
-      ))}
+      )}
 
       {/* Lobby Overlay */}
-      {activeGame === 'uno' && (
-        <div className="fixed inset-0 z-50">
-          <UnoShell
-            profile={profile}
-            cloudServerUrl={cloudServerUrl}
-            initialRoomId={initialHashUno}
-            onUpdateProfile={(patch) => handleUpdateProfile({ ...profile, ...patch })}
-            onExitToVibePoly={() => {
-              setActiveGame('vibepoly');
-              if (typeof window !== 'undefined') {
-                window.history.replaceState(null, '', window.location.pathname);
-              }
-            }}
-          />
-        </div>
-      )}
-      {activeGame === 'vibepoly' && gameState.phase === 'lobby' && (
+      {gameState.phase === 'lobby' && (
         <>
-          <div className="fixed top-3 left-3 z-40 flex items-center gap-1 p-1 rounded-full bg-[#151920]/90 border border-[#2D333D] shadow-lg">
-            <button
-              type="button"
-              className="px-3 py-1 rounded-full text-xs font-semibold bg-[#D4A14A] text-[#151920]"
-            >
-              VibePoly
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveGame('uno');
-                if (typeof window !== 'undefined' && !window.location.hash.startsWith('#uno')) {
-                  window.history.replaceState(null, '', `${window.location.pathname}#uno`);
-                }
-              }}
-              className="px-3 py-1 rounded-full text-xs font-black italic text-[#f6c416] hover:bg-white/10 transition cursor-pointer"
-            >
-              UNO
-            </button>
-          </div>
           <button
             type="button"
             onClick={() => setSoundboardOpen((prev) => !prev)}

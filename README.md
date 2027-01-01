@@ -102,9 +102,9 @@ In the Lobby profile panel:
 
 ---
 
-## Experimental: Card Game (UNO)
+## Sister Project: CardSlop
 
-An experimental 2–8 player 3D card game (**UNO**) is currently included using similar Cloudflare Durable Object WebSocket logic (with server-side hidden hands, shared VibePoly profile & avatar, stacking/house-rule toggles, and a 2D fallback). It can be opened directly via `#uno` or `?game=uno` and will be moved to its own dedicated repository in the future.
+The 3D multiplayer card game has been moved to its own dedicated repository: **[CardSlop](https://github.com/snehashis365/CardSlop)** (`https://snehashis365.github.io/CardSlop/`), sharing the same `localStorage` profile on GitHub Pages.
 
 ---
 

@@ -272,21 +272,7 @@ export function getCloudRoomIdFromHash(): string | null {
   return match ? match[1] : null;
 }
 
-export function getUnoRoomIdFromHash(): string | null {
-  if (typeof window === 'undefined') return null;
-  const match = window.location.hash.match(/uno=([a-zA-Z0-9_-]{3,40})/);
-  return match ? match[1] : null;
-}
-
-export function shouldOpenUnoFromUrl(): boolean {
-  if (typeof window === 'undefined') return false;
-  const hash = window.location.hash.toLowerCase();
-  if (hash === '#uno' || hash.startsWith('#uno=') || hash.startsWith('#uno/')) return true;
-  const params = new URLSearchParams(window.location.search);
-  return params.get('game')?.toLowerCase() === 'uno';
-}
-
-export function setRoomHash(roomId: string, kind: 'room' | 'cloud' | 'uno' = 'room'): void {
+export function setRoomHash(roomId: string, kind: 'room' | 'cloud' = 'room'): void {
   if (typeof window === 'undefined') return;
   const next = `#${kind}=${encodeURIComponent(roomId)}`;
   if (window.location.hash !== next) {
